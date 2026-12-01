@@ -5,17 +5,20 @@ extends Node
 ## PenControls - the same values the Pose Test's mouse fields write on the PC.
 ## Nothing else in the game needs to know whether it's the real pen or not.
 ##
-## What it reads (Godot reports the pen like this on Android):
-##   tip on the screen  -> screen touch / drag events, with pressure (0 to 1)
-##                         and tilt (-1 to 1 each way)
-##   tip hovering       -> mouse-motion events with no button held, with tilt
-##   side button        -> a mouse-button event (which button number it shows
-##                         up as can differ between phones; see "Side button")
+## What it reads (Godot reports the S Pen as a MOUSE on Android - first
+## tried on the phone Dec 1, 2026, where the tip did NOT arrive as screen
+## touches):
+##   tip on the screen  -> the left mouse button held down; each move carries
+##                         pressure (0 to 1) and tilt (-1 to 1 each way)
+##   tip hovering       -> mouse moves with no button held, with tilt
+##   side button        -> another mouse button (which number can differ
+##                         between phones; see "Side button")
 ##   phone tilt         -> the phone's motion sensor (gravity direction)
+## Screen touches (fingers, or a pen on a phone that does report it that
+## way) are read too, the same way.
 ##
-## THIS HAS NOT BEEN TRIED ON A PHONE YET. Turn on "Show raw readings" the
-## first time: it puts the pen's and the phone's raw numbers on screen, so we
-## can check each one does what it should and fix any that don't.
+## "Show raw readings" puts the pen's and the phone's raw numbers on screen,
+## so we can check each one does what it should and fix any that don't.
 ## ---------------------------------------------------------------------------
 
 ## The PenControls to feed. Set by the scene.
@@ -52,10 +55,11 @@ var enabled := true:
 ## starts anywhere else (the game view, a button) is left alone. Once on the
 ## pad, sliding off its edge just holds the slide at the edge.
 @export var touch_only_on_pad: bool = true
-## On a PC (no touch screen), holding the left mouse button on the pad stands
-## in for the pen touching, at this pressure (0.001 = gliding, 0.01 = the lazy
-## flap, 1 = full). Only for checking the layout on the PC; the PC keyboard
-## controls are in the Pose Test scene.
+## The pressure used when the tip is down but nothing reports a pressure (a
+## PC mouse standing in for the pen: holding the left button on the pad is the
+## tip touching). 0.001 = gliding, 0.01 = the lazy flap, 1 = full. Only for
+## checking the layout on the PC; the PC keyboard controls are in the Pose
+## Test scene.
 @export_range(0.0, 1.0, 0.001) var pc_mouse_pressure: float = 0.001
 
 @export_group("Phone tilt")
@@ -114,31 +118,58 @@ func _input(event: InputEvent) -> void:
 			_set_tilt(event.tilt)
 			_set_slide(event.position)
 		_last_event = "drag index %d pressure %.3f tilt %s" % [event.index, event.pressure, event.tilt]
-	elif event is InputEventMouseMotion:
-		# With the tip off the screen this is the pen hovering above it.
-		# (On a PC, dragging with the left button held is the stand-in pen
-		# touching and sliding.)
-		if _touching and not DisplayServer.is_touchscreen_available():
-			_set_slide(event.position)
-		elif not _touching:
-			_set_tilt(event.tilt)
-			_set_slide(event.position)
-		_last_event = "hover/motion at %s tilt %s pressure %.3f buttons %d" % [event.position, event.tilt, event.pressure, event.button_mask]
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not DisplayServer.is_touchscreen_available():
-		# PC stand-in: the left mouse button on the pad is the pen touching.
-		if event.pressed and not _touching and _on_pad(event.position):
-			_touching = true
-			_touch_index = 0
-			pen.pen_touching = true
-			pen.pen_pressure = pc_mouse_pressure
-			_set_slide(event.position)
-		elif not event.pressed and _touching:
-			_lift()
-		_last_event = "mouse (PC stand-in) %s at %s" % ["down" if event.pressed else "up", event.position]
-	elif event is InputEventMouseButton:
-		if event.button_index == side_button:
+	elif event is InputEventMouseMotion or event is InputEventMouseButton:
+		_pen_as_mouse(event)
+
+
+## The S Pen as Godot reports it on Android: NOT as screen touches, but as
+## mouse events. The tip on the screen is the left mouse button held down
+## (and each move carries the pen's pressure and tilt); the tip just above
+## the screen is the mouse moving with no button held (hovering, with tilt);
+## the side button is another mouse button. On a PC, the real mouse works
+## the same way as a stand-in. (A finger's touch also makes a copy of itself
+## as a pretend mouse event; those copies are skipped, because fingers are
+## read as screen touches above.)
+func _pen_as_mouse(event: InputEvent) -> void:
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			# Tip down on the pad: touching. Tip up: lifted.
+			if event.pressed and not _touching and _on_pad(event.position):
+				_touching = true
+				_touch_index = -2   # (-2 = the pen as a mouse, not a screen touch)
+				pen.pen_touching = true
+				# (A button event carries no pressure; the next move reports
+				# the real one, a frame later.)
+				pen.pen_pressure = pc_mouse_pressure
+				_set_slide(event.position)
+			elif not event.pressed and _touching and _touch_index == -2:
+				_lift()
+		elif event.button_index == side_button:
 			side_button_held = event.pressed and not _touching
-		_last_event = "mouse button %d %s" % [event.button_index, "down" if event.pressed else "up"]
+		_last_event = "pen button %d %s at %s" % [event.button_index, "down" if event.pressed else "up", event.position]
+		return
+	# Moving: touching if the tip is down (left button held) and it went down
+	# on the pad; hovering if no button is held. (Tip down off the pad is
+	# ignored: that touch isn't the pen.)
+	var tip_down: bool = (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0
+	if tip_down and _touching and _touch_index == -2:
+		pen.pen_pressure = _pressure_of(event.pressure)
+		_set_tilt(event.tilt)
+		_set_slide(event.position)
+	elif not tip_down and not _touching:
+		_set_tilt(event.tilt)
+		_set_slide(event.position)
+	_last_event = "pen %s at %s tilt %s pressure %.3f buttons %d" % ["TOUCHING" if tip_down else "hover", event.position, event.tilt, event.pressure, event.button_mask]
+
+
+## The pressure to use for the pen tip: what the pen reports, or, when
+## nothing reports any (a PC mouse), Pc Mouse Pressure.
+func _pressure_of(reported: float) -> float:
+	if reported > 0.0:
+		return clampf(reported, 0.0, 1.0)
+	return pc_mouse_pressure
 
 
 ## True if a screen point is on the pen pad (always true when Touch Only On

@@ -1,0 +1,66 @@
+extends Node
+## Pen reader check (a quick tool, not part of the game). Feeds Pen Reader
+## pen events shaped the way Android sends the S Pen (mouse events with
+## pressure and tilt) and checks they reach the pen controls and the dragon.
+## Writes res://tests/pen_reader_report.txt, then closes.
+
+var lines: Array[String] = []
+
+
+func _ready() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
+	var game = load("res://scenes/mobile.tscn").instantiate()
+	add_child(game)
+	for i in 60:
+		await get_tree().process_frame
+	var reader = game.reader
+	var pen = game.pen
+	var c: Vector2 = game.pad.get_global_rect().get_center()
+	# Hover over the pad, tilted.
+	_motion(reader, c + Vector2(50, 0), 0, 0.0, Vector2(0.3, 0.0), 0)
+	lines.append("hover: touching %s pressure %.3f tilt %s slide %s" % [pen.pen_touching, pen.pen_pressure, pen.pen_tilt, pen.pen_slide])
+	# Tip down on the pad, then move with pressure and tilt.
+	var b := InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_LEFT
+	b.pressed = true
+	b.position = c
+	b.device = 0
+	reader._input(b)
+	_motion(reader, c + Vector2(0, -60), MOUSE_BUTTON_MASK_LEFT, 0.6, Vector2(0.0, -0.4), 0)
+	lines.append("tip down, moving: touching %s pressure %.3f tilt %s slide %s" % [pen.pen_touching, pen.pen_pressure, pen.pen_tilt, pen.pen_slide])
+	for i in 30:
+		await get_tree().process_frame
+	lines.append("after 0.5 s: rig flap pressure %.3f (should match the pen's)" % game.rig.flap_pressure)
+	# A finger's pretend mouse copy must be ignored.
+	_motion(reader, c + Vector2(100, 100), MOUSE_BUTTON_MASK_LEFT, 0.0, Vector2.ZERO, InputEvent.DEVICE_ID_EMULATION)
+	lines.append("finger copy ignored: pressure still %.3f" % pen.pen_pressure)
+	# Tip up.
+	b = InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_LEFT
+	b.pressed = false
+	b.position = c
+	b.device = 0
+	reader._input(b)
+	lines.append("tip up: touching %s pressure %.3f" % [pen.pen_touching, pen.pen_pressure])
+	# Tip down OFF the pad: not the pen.
+	b = InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_LEFT
+	b.pressed = true
+	b.position = Vector2(20, 300)
+	b.device = 0
+	reader._input(b)
+	lines.append("tip down off the pad: touching %s (should be false)" % pen.pen_touching)
+	var f := FileAccess.open("res://tests/pen_reader_report.txt", FileAccess.WRITE)
+	f.store_string("\n".join(lines))
+	f.close()
+	get_tree().quit()
+
+
+func _motion(reader, at: Vector2, mask: int, pressure: float, tilt: Vector2, device: int) -> void:
+	var m := InputEventMouseMotion.new()
+	m.position = at
+	m.button_mask = mask
+	m.pressure = pressure
+	m.tilt = tilt
+	m.device = device
+	reader._input(m)
