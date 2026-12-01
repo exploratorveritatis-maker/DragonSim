@@ -1,0 +1,112 @@
+[gd_scene load_steps=11 format=3 uid="uid://degvm78iblxpm"]
+
+[ext_resource type="Texture2D" uid="uid://c88j3oj0lf6om" path="res://demo/assets/textures/rock023_alb_ht.png" id="1_rockalb"]
+[ext_resource type="Texture2D" uid="uid://dabyathlpy04p" path="res://demo/assets/textures/rock023_nrm_rgh.png" id="2_rocknrm"]
+[ext_resource type="Texture2D" uid="uid://ddprscrpsofah" path="res://demo/assets/textures/ground037_alb_ht.png" id="3_grassalb"]
+[ext_resource type="Texture2D" uid="uid://g80pbqtklcws" path="res://demo/assets/textures/ground037_nrm_rgh.png" id="4_grassnrm"]
+
+[sub_resource type="Gradient" id="Gradient_noise"]
+offsets = PackedFloat32Array(0.2, 1)
+colors = PackedColorArray(1, 1, 1, 1, 0, 0, 0, 1)
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_noise"]
+noise_type = 2
+frequency = 0.03
+cellular_jitter = 3.0
+cellular_return_type = 0
+domain_warp_enabled = true
+domain_warp_type = 1
+domain_warp_amplitude = 50.0
+domain_warp_fractal_type = 2
+domain_warp_fractal_lacunarity = 1.5
+domain_warp_fractal_gain = 1.0
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_noise"]
+noise = SubResource("FastNoiseLite_noise")
+color_ramp = SubResource("Gradient_noise")
+seamless = true
+
+[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_oevcu"]
+_shader_parameters = {
+"auto_base_texture": 0,
+"auto_height_reduction": 0.05,
+"auto_overlay_texture": 1,
+"auto_slope": 0.45,
+"bias_distance": 512.0,
+"blend_sharpness": 0.5,
+"depth_blur": 0.0,
+"dual_scale_far": 170.0,
+"dual_scale_near": 100.0,
+"dual_scale_reduction": 0.3,
+"dual_scale_texture": 0,
+"flat_terrain_normals": false,
+"macro_variation1": Color(0.855, 0.8625, 0.9, 1),
+"macro_variation2": Color(0.9, 0.885, 0.81, 1),
+"macro_variation_slope": 0.333,
+"mipmap_bias": 1.0,
+"noise1_angle": 0.1,
+"noise1_offset": Vector2(0.5, 0.5),
+"noise1_scale": 0.04,
+"noise2_scale": 0.076,
+"noise_texture": SubResource("NoiseTexture2D_noise"),
+"region_blend": 0.96,
+"tri_scale_reduction": 0.3
+}
+auto_shader_enabled = true
+dual_scaling_enabled = true
+macro_variation_enabled = true
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_r8i3m"]
+transparency = 4
+cull_mode = 2
+vertex_color_use_as_albedo = true
+backlight_enabled = true
+backlight = Color(0.5, 0.5, 0.5, 1)
+distance_fade_mode = 1
+distance_fade_min_distance = 128.0
+distance_fade_max_distance = 96.0
+metadata/terrain3d_generated_material = true
+
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_axkcr"]
+generated_type = 1
+height_offset = 0.5
+density = 10.0
+material_override = SubResource("StandardMaterial3D_r8i3m")
+last_lod = 0
+last_shadow_lod = 0
+lod0_range = 128.0
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_rock"]
+name = "Rock"
+albedo_texture = ExtResource("1_rockalb")
+normal_texture = ExtResource("2_rocknrm")
+normal_depth = 1.5
+ao_strength = 1.0
+ao_light_affect = 0.8
+roughness = -0.05
+displacement_scale = 0.0
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_grass"]
+name = "Grass"
+id = 1
+albedo_color = Color(0.67451, 0.74902, 0.686275, 1)
+albedo_texture = ExtResource("3_grassalb")
+normal_texture = ExtResource("4_grassnrm")
+normal_depth = 1.4
+ao_strength = 1.0
+displacement_scale = 0.0
+detiling_rotation = 0.161
+
+[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_ga778"]
+mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_axkcr")])
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_rock"), SubResource("Terrain3DTextureAsset_grass")])
+
+[node name="Terrain3D" type="Terrain3D" unique_id=2003813921]
+data_directory = "res://terrain_data"
+material = SubResource("Terrain3DMaterial_oevcu")
+assets = SubResource("Terrain3DAssets_ga778")
+vertex_spacing = 4.0
+displacement_sharpness = 0.5
+free_editor_textures = false
+top_level = true
+metadata/_edit_lock_ = true
