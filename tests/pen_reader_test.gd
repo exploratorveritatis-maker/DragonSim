@@ -50,6 +50,32 @@ func _ready() -> void:
 	b.device = 0
 	reader._input(b)
 	lines.append("tip down off the pad: touching %s (should be false)" % pen.pen_touching)
+	# Side button while hovering: as a button event, then only in a move's mask.
+	b = InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_LEFT
+	b.pressed = false
+	b.position = c
+	b.device = 0
+	reader._input(b)
+	_motion(reader, c, 0, 0.0, Vector2.ZERO, 0)
+	b = InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_RIGHT
+	b.pressed = true
+	b.position = c
+	b.device = 0
+	reader._input(b)
+	lines.append("side button (button 2) pressed while hovering: held %s" % reader.side_button_held)
+	for i in 20:
+		await get_tree().process_frame
+	lines.append("  breath state after 1/3 s: %d (1 = inhaling)" % game.breath.state)
+	b.pressed = false
+	reader._input(b)
+	_motion(reader, c, 0, 0.0, Vector2.ZERO, 0)
+	lines.append("released: held %s" % reader.side_button_held)
+	_motion(reader, c, 1 << 5, 0.0, Vector2.ZERO, 0)
+	lines.append("side button only in a move's mask (bit 6): held %s" % reader.side_button_held)
+	_motion(reader, c, 0, 0.0, Vector2.ZERO, 0)
+	lines.append("mask cleared: held %s" % reader.side_button_held)
 	var f := FileAccess.open("res://tests/pen_reader_report.txt", FileAccess.WRITE)
 	f.store_string("\n".join(lines))
 	f.close()

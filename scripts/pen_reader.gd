@@ -43,9 +43,11 @@ var enabled := true:
 ## from straight up. (Godot reports pen tilt as -1 to 1, meaning -90 to 90.)
 @export_range(10.0, 90.0, 1.0) var pen_full_tilt_degrees: float = 60.0
 ## Which mouse-button number the side button arrives as (2 = right button,
-## 3 = middle button). Check "Show raw readings" and press the side button to
-## see which number this phone uses.
-@export_range(1, 9, 1) var side_button: int = 2
+## 3 = middle button). Check "Show raw readings" and press the side button
+## while hovering: the "last button" line shows which number this phone uses.
+## 0 = any button other than the tip counts as the side button (the default,
+## since phones differ).
+@export_range(0, 9, 1) var side_button: int = 0
 ## Flip the pen's forward/back tilt if it comes out backwards on this phone.
 @export var flip_pen_tilt_forward_back: bool = false
 ## Flip the pen's left/right tilt if it comes out backwards on this phone.
@@ -79,6 +81,7 @@ var _touch_index := -1
 var _neutral_gravity := Vector3.ZERO
 var _label: Label
 var _last_event := ""
+var _last_button := "none yet"   # the last pen button event (kept on screen; moves don't overwrite it)
 
 
 func _ready() -> void:
@@ -146,9 +149,10 @@ func _pen_as_mouse(event: InputEvent) -> void:
 				_set_slide(event.position)
 			elif not event.pressed and _touching and _touch_index == -2:
 				_lift()
-		elif event.button_index == side_button:
+		elif _is_side_button(event.button_index):
 			side_button_held = event.pressed and not _touching
 		_last_event = "pen button %d %s at %s" % [event.button_index, "down" if event.pressed else "up", event.position]
+		_last_button = "button %d %s (button mask %d)" % [event.button_index, "down" if event.pressed else "up", event.button_mask]
 		return
 	# Moving: touching if the tip is down (left button held) and it went down
 	# on the pad; hovering if no button is held. (Tip down off the pad is
@@ -161,7 +165,24 @@ func _pen_as_mouse(event: InputEvent) -> void:
 	elif not tip_down and not _touching:
 		_set_tilt(event.tilt)
 		_set_slide(event.position)
+		# (Some phones only show the side button in the moves' button mask,
+		# with no separate press event; this catches it there too.)
+		side_button_held = _side_button_in_mask(event.button_mask)
 	_last_event = "pen %s at %s tilt %s pressure %.3f buttons %d" % ["TOUCHING" if tip_down else "hover", event.position, event.tilt, event.pressure, event.button_mask]
+
+
+## True if this mouse-button number is the side button (see Side Button).
+func _is_side_button(index: int) -> bool:
+	if side_button == 0:
+		return index != MOUSE_BUTTON_LEFT and index != MOUSE_BUTTON_WHEEL_UP and index != MOUSE_BUTTON_WHEEL_DOWN and index != MOUSE_BUTTON_WHEEL_LEFT and index != MOUSE_BUTTON_WHEEL_RIGHT
+	return index == side_button
+
+
+## True if a move's button mask shows the side button held.
+func _side_button_in_mask(mask: int) -> bool:
+	if side_button == 0:
+		return (mask & ~MOUSE_BUTTON_MASK_LEFT) != 0
+	return (mask & (1 << (side_button - 1))) != 0
 
 
 ## The pressure to use for the pen tip: what the pen reports, or, when
@@ -195,8 +216,8 @@ func _process(_delta: float) -> void:
 	_read_phone_tilt()
 	_label.visible = show_raw_readings
 	if show_raw_readings:
-		_label.text = "PEN (raw): %s\npen state: %s pressure %.3f tilt (%.2f, %.2f) slide (%.2f, %.2f) side button %s\nphone gravity %s -> phone tilt (%.2f, %.2f)" % [
-			_last_event, "TOUCHING" if pen.pen_touching else "hovering", pen.pen_pressure,
+		_label.text = "PEN (raw): %s\nlast button: %s\npen state: %s pressure %.3f tilt (%.2f, %.2f) slide (%.2f, %.2f) side button %s\nphone gravity %s -> phone tilt (%.2f, %.2f)" % [
+			_last_event, _last_button, "TOUCHING" if pen.pen_touching else "hovering", pen.pen_pressure,
 			pen.pen_tilt.x, pen.pen_tilt.y, pen.pen_slide.x, pen.pen_slide.y,
 			"HELD" if side_button_held else "-", Input.get_gravity(), pen.phone_tilt.x, pen.phone_tilt.y]
 
