@@ -87,6 +87,7 @@ var _last_event := ""
 # press that came as its own event.
 var _side_by_event := false
 var _side_by_mask := false
+var _mask_seen := -1           # the last button list seen (for the readout)
 var _last_button := "none yet"   # the last pen button event (kept on screen; moves don't overwrite it)
 
 
@@ -121,6 +122,7 @@ func _input(event: InputEvent) -> void:
 		elif not event.pressed and event.index == _touch_index:
 			_lift()
 		_last_event = "touch %s index %d at %s" % ["down" if event.pressed else "up", event.index, event.position]
+		_last_button = "screen touch %s index %d (device %d)" % ["down" if event.pressed else "up", event.index, event.device]
 	elif event is InputEventScreenDrag:
 		if event.index == _touch_index:
 			pen.pen_pressure = clampf(event.pressure, 0.0, 1.0)
@@ -144,6 +146,11 @@ func _input(event: InputEvent) -> void:
 ## as a pretend mouse event; those copies are skipped, because fingers are
 ## read as screen touches above.)
 func _pen_as_mouse(event: InputEvent) -> void:
+	# Readout: every change in the pen's button list, from any source (even
+	# the ones skipped just below), so we can see how this phone sends buttons.
+	if event.button_mask != _mask_seen:
+		_mask_seen = event.button_mask
+		_last_button = "buttons now %d (%s, device %d)" % [event.button_mask, "move" if event is InputEventMouseMotion else "button %d %s" % [event.button_index, "down" if event.pressed else "up"], event.device]
 	if event.device == InputEvent.DEVICE_ID_EMULATION:
 		# Skip a finger's pretend copies (the left button and moves)... but
 		# not other buttons: on this phone the S Pen's side button arrives
