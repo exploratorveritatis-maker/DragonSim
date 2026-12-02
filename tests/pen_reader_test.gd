@@ -121,6 +121,13 @@ func _ready() -> void:
 	b.device = InputEvent.DEVICE_ID_EMULATION
 	reader._input(b)
 	lines.append("finger's pretend tap on the pad: touching %s (should be false)" % pen.pen_touching)
+	# A key press shows on the readout.
+	var k := InputEventKey.new()
+	k.pressed = true
+	k.keycode = KEY_UNKNOWN
+	k.physical_keycode = KEY_UNKNOWN
+	reader._input(k)
+	lines.append("key press on the readout: %s" % reader._last_button)
 	var f := FileAccess.open("res://tests/pen_reader_report.txt", FileAccess.WRITE)
 	f.store_string("\n".join(lines))
 	f.close()

@@ -131,7 +131,12 @@ func _input(event: InputEvent) -> void:
 		_last_event = "drag index %d pressure %.3f tilt %s" % [event.index, event.pressure, event.tilt]
 	elif event is InputEventMouseMotion or event is InputEventMouseButton:
 		_pen_as_mouse(event)
-	elif not (event is InputEventKey):
+	elif event is InputEventKey:
+		# Key presses, shown on the readout: from Android 14, a stylus button
+		# can also arrive as a key press. Checking whether this phone's side
+		# button does. (Read only, nothing acts on it yet.)
+		_last_button = "key %s: keycode %d, physical %d, label %d, \"%s\" (device %d)" % ["down" if event.pressed else "up", event.keycode, event.physical_keycode, event.key_label, event.as_text(), event.device]
+	else:
 		# Anything else (shown on the readout, in case the side button turns
 		# up as some other kind of event on a phone).
 		_last_button = "other event: %s (device %d)" % [event.as_text(), event.device]
