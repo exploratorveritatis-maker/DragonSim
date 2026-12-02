@@ -76,6 +76,34 @@ func _ready() -> void:
 	lines.append("side button only in a move's mask (bit 6): held %s" % reader.side_button_held)
 	_motion(reader, c, 0, 0.0, Vector2.ZERO, 0)
 	lines.append("mask cleared: held %s" % reader.side_button_held)
+	# The side button marked device -1 (the way this phone sends it).
+	b = InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_RIGHT
+	b.pressed = true
+	b.position = c
+	b.device = InputEvent.DEVICE_ID_EMULATION
+	reader._input(b)
+	lines.append("side button marked device -1: held %s" % reader.side_button_held)
+	b.pressed = false
+	reader._input(b)
+	b = InputEventMouseButton.new()
+	b.button_index = -1 as MouseButton
+	b.pressed = true
+	b.position = c
+	b.device = InputEvent.DEVICE_ID_EMULATION
+	reader._input(b)
+	lines.append("side button as button -1, device -1: held %s" % reader.side_button_held)
+	b.pressed = false
+	reader._input(b)
+	_motion(reader, c, 0, 0.0, Vector2.ZERO, 0)
+	# A finger's pretend left button (device -1) is still ignored.
+	b = InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_LEFT
+	b.pressed = true
+	b.position = c
+	b.device = InputEvent.DEVICE_ID_EMULATION
+	reader._input(b)
+	lines.append("finger's pretend tap on the pad: touching %s (should be false)" % pen.pen_touching)
 	var f := FileAccess.open("res://tests/pen_reader_report.txt", FileAccess.WRITE)
 	f.store_string("\n".join(lines))
 	f.close()

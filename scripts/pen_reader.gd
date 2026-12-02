@@ -123,6 +123,10 @@ func _input(event: InputEvent) -> void:
 		_last_event = "drag index %d pressure %.3f tilt %s" % [event.index, event.pressure, event.tilt]
 	elif event is InputEventMouseMotion or event is InputEventMouseButton:
 		_pen_as_mouse(event)
+	elif not (event is InputEventKey):
+		# Anything else (shown on the readout, in case the side button turns
+		# up as some other kind of event on a phone).
+		_last_button = "other event: %s (device %d)" % [event.as_text(), event.device]
 
 
 ## The S Pen as Godot reports it on Android: NOT as screen touches, but as
@@ -135,7 +139,11 @@ func _input(event: InputEvent) -> void:
 ## read as screen touches above.)
 func _pen_as_mouse(event: InputEvent) -> void:
 	if event.device == InputEvent.DEVICE_ID_EMULATION:
-		return
+		# Skip a finger's pretend copies (the left button and moves)... but
+		# not other buttons: on this phone the S Pen's side button arrives
+		# marked the same way (device -1), and it's the only way it comes.
+		if not (event is InputEventMouseButton and event.button_index != MOUSE_BUTTON_LEFT):
+			return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			# Tip down on the pad: touching. Tip up: lifted.
@@ -152,7 +160,7 @@ func _pen_as_mouse(event: InputEvent) -> void:
 		elif _is_side_button(event.button_index):
 			side_button_held = event.pressed and not _touching
 		_last_event = "pen button %d %s at %s" % [event.button_index, "down" if event.pressed else "up", event.position]
-		_last_button = "button %d %s (button mask %d)" % [event.button_index, "down" if event.pressed else "up", event.button_mask]
+		_last_button = "button %d %s (button mask %d, device %d)" % [event.button_index, "down" if event.pressed else "up", event.button_mask, event.device]
 		return
 	# Moving: touching if the tip is down (left button held) and it went down
 	# on the pad; hovering if no button is held. (Tip down off the pad is
