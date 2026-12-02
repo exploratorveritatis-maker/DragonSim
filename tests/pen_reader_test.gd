@@ -64,6 +64,7 @@ func _ready() -> void:
 	b.position = c
 	b.device = 0
 	reader._input(b)
+	await get_tree().process_frame
 	lines.append("side button (button 2) pressed while hovering: held %s" % reader.side_button_held)
 	for i in 20:
 		await get_tree().process_frame
@@ -71,10 +72,13 @@ func _ready() -> void:
 	b.pressed = false
 	reader._input(b)
 	_motion(reader, c, 0, 0.0, Vector2.ZERO, 0)
+	await get_tree().process_frame
 	lines.append("released: held %s" % reader.side_button_held)
 	_motion(reader, c, 1 << 5, 0.0, Vector2.ZERO, 0)
+	await get_tree().process_frame
 	lines.append("side button only in a move's mask (bit 6): held %s" % reader.side_button_held)
 	_motion(reader, c, 0, 0.0, Vector2.ZERO, 0)
+	await get_tree().process_frame
 	lines.append("mask cleared: held %s" % reader.side_button_held)
 	# The side button marked device -1 (the way this phone sends it).
 	b = InputEventMouseButton.new()
@@ -83,6 +87,7 @@ func _ready() -> void:
 	b.position = c
 	b.device = InputEvent.DEVICE_ID_EMULATION
 	reader._input(b)
+	await get_tree().process_frame
 	lines.append("side button marked device -1: held %s" % reader.side_button_held)
 	b.pressed = false
 	reader._input(b)
@@ -92,7 +97,19 @@ func _ready() -> void:
 	b.position = c
 	b.device = InputEvent.DEVICE_ID_EMULATION
 	reader._input(b)
+	for i in 2:
+		await get_tree().process_frame
 	lines.append("side button as button -1, device -1: held %s" % reader.side_button_held)
+	# The real phone's way: while it's held, the hovering pen keeps sending
+	# moves that DON'T list the button. It must stay held through them.
+	for i in 30:
+		_motion(reader, c + Vector2(i, 0), 0, 0.0, Vector2.ZERO, 0)
+		await get_tree().process_frame
+	lines.append("  ...after 30 hovering moves with the button still down: held %s, breath state %d (1 = inhaling)" % [reader.side_button_held, game.breath.state])
+	b.pressed = false
+	reader._input(b)
+	await get_tree().process_frame
+	lines.append("  ...released: held %s" % reader.side_button_held)
 	b.pressed = false
 	reader._input(b)
 	_motion(reader, c, 0, 0.0, Vector2.ZERO, 0)

@@ -81,6 +81,12 @@ var _touch_index := -1
 var _neutral_gravity := Vector3.ZERO
 var _label: Label
 var _last_event := ""
+# The side button, as each way of reporting it last said (a press/release
+# event, and the button mask on the moves). Held if either says held. Kept
+# apart so a hovering move that doesn't list the button can't cancel a
+# press that came as its own event.
+var _side_by_event := false
+var _side_by_mask := false
 var _last_button := "none yet"   # the last pen button event (kept on screen; moves don't overwrite it)
 
 
@@ -150,6 +156,8 @@ func _pen_as_mouse(event: InputEvent) -> void:
 			if event.pressed and not _touching and _on_pad(event.position):
 				_touching = true
 				_touch_index = -2   # (-2 = the pen as a mouse, not a screen touch)
+				_side_by_event = false
+				_side_by_mask = false
 				pen.pen_touching = true
 				# (A button event carries no pressure; the next move reports
 				# the real one, a frame later.)
@@ -158,7 +166,7 @@ func _pen_as_mouse(event: InputEvent) -> void:
 			elif not event.pressed and _touching and _touch_index == -2:
 				_lift()
 		elif _is_side_button(event.button_index):
-			side_button_held = event.pressed and not _touching
+			_side_by_event = event.pressed
 		_last_event = "pen button %d %s at %s" % [event.button_index, "down" if event.pressed else "up", event.position]
 		_last_button = "button %d %s (button mask %d, device %d)" % [event.button_index, "down" if event.pressed else "up", event.button_mask, event.device]
 		return
@@ -175,7 +183,7 @@ func _pen_as_mouse(event: InputEvent) -> void:
 		_set_slide(event.position)
 		# (Some phones only show the side button in the moves' button mask,
 		# with no separate press event; this catches it there too.)
-		side_button_held = _side_button_in_mask(event.button_mask)
+		_side_by_mask = _side_button_in_mask(event.button_mask)
 	_last_event = "pen %s at %s tilt %s pressure %.3f buttons %d" % ["TOUCHING" if tip_down else "hover", event.position, event.tilt, event.pressure, event.button_mask]
 
 
@@ -219,8 +227,9 @@ func _lift() -> void:
 func _process(_delta: float) -> void:
 	if pen == null:
 		return
-	if _touching:
-		side_button_held = false   # the button can't be read with the tip down
+	# Held if either way of reporting it says held, and never with the tip
+	# down (the button can't be read then).
+	side_button_held = (_side_by_event or _side_by_mask) and not _touching
 	_read_phone_tilt()
 	_label.visible = show_raw_readings
 	if show_raw_readings:
