@@ -211,7 +211,7 @@ var flying := true
 ## hard as Tail Rudder Power. 1 = the same gentle turn as flying straight;
 ## higher = a roll that sweeps round further while the right stick is held.
 ## 0 = the tail does nothing during a roll.
-@export_range(0.0, 10.0, 0.1) var roll_tail_turn: float = 1.0
+@export_range(0.0, 10.0, 0.1) var roll_tail_turn: float = 3.0
 ## How hard flaring both wings (sliding back) swings his body nose-up, to
 ## brake and settle into a hover. (Not with the touch sticks, where the
 ## brake keeps his nose where the left stick puts it.)
@@ -287,6 +287,51 @@ var flying := true
 @export_range(0.0, 80.0, 1.0) var hover_max_nose_down: float = 30.0
 ## How firmly he hangs at that angle while hovering.
 @export_range(0.0, 20.0, 0.5) var hover_steadiness: float = 8.0
+
+@export_group("Corkscrew (touch sticks)")
+## The corkscrew: a roll that spirals him round a line that bends into the
+## turn, so he comes out on a new heading. He starts it with a hard push from
+## his outside wing (a burst of turn and speed), tucks his wings part way to
+## spin quickly, and keeps pulling through his belly the whole way round, so
+## the force on him and his rider always presses them into the saddle - even
+## upside down. All of it is real forces: no part of the turn is faked. (The
+## touch sticks start it: both sticks hard the same way.)
+##
+## How long one full turn of the spiral takes, in seconds. Lower = a quicker
+## spin (the Red Wyvern's is 1.1 s).
+@export_range(0.4, 3.0, 0.05) var corkscrew_seconds: float = 1.1
+## How firmly his wings hold that spin speed, and catch the spin at the end so
+## he comes out the right way up. Higher = crisper; too high can look jerky.
+@export_range(1.0, 40.0, 0.5) var corkscrew_roll_grip: float = 12.0
+## How hard the line he spirals round bends into the turn, in "his weight"s
+## (1 = as hard as gravity pulls). This is what gives him the new heading:
+## higher = a sharper turn, but he has to pull harder to make it.
+@export_range(0.0, 4.0, 0.1) var corkscrew_turn_g: float = 1.5
+## How much of his weight the spiral holds up (1 = all of it: he keeps his
+## height on average; 0 = he drops as if falling through the spiral). Holding
+## it up takes a hard pull when his belly faces the sky, so lower = a gentler
+## pull that costs height.
+@export_range(0.0, 1.5, 0.05) var corkscrew_hold_height: float = 1.0
+## His steady pull through his belly while spiralling, in "his weight"s, on
+## top of the extra he pulls whenever his belly faces the way he needs to go.
+## Higher = a tighter, harder-pulling spiral.
+@export_range(0.0, 4.0, 0.1) var corkscrew_pull_g: float = 1.0
+## The least he ever pulls through his belly (in "his weight"s). Above 0
+## keeps the force positive all the way round: he and his rider are never
+## lifted out of the saddle.
+@export_range(0.0, 2.0, 0.05) var corkscrew_min_pull_g: float = 0.3
+## The most he can pull (in "his weight"s). Real wings can also pull less
+## than this when he's slow: they stall (see Stall Angle).
+@export_range(1.0, 10.0, 0.1) var corkscrew_max_pull_g: float = 5.0
+## The opening push from his outside wing: how long it lasts (seconds).
+@export_range(0.0, 1.0, 0.05) var corkscrew_push_seconds: float = 0.3
+## The opening push, through his belly (into the turn, since he's banking
+## that way), in "his weight"s. Higher = a sharper burst of turn at the start.
+@export_range(0.0, 4.0, 0.1) var corkscrew_push_g: float = 2.0
+## The opening push, forward, in "his weight"s. Higher = more speed gained.
+@export_range(0.0, 2.0, 0.05) var corkscrew_push_thrust_g: float = 0.5
+## Safety: a corkscrew that hasn't finished after this many seconds stops.
+@export_range(1.0, 10.0, 0.5) var corkscrew_give_up_seconds: float = 4.0
 
 @export_group("Steering")
 ## Hold steering: the pen's tilt turns the direction he holds (back / forward
@@ -465,6 +510,21 @@ var speed_change_mph_s := 0.0     # how fast he's speeding up (+) or slowing (-)
 ## from his wingbeats. Eased in and out (see Hover Blend Speed); the forces
 ## use _hang, which follows his speed at once.
 var hang_pose := 0.0
+## The corkscrew in progress: -1 = spiralling left, 1 = right, 0 = none.
+var corkscrew_side := 0
+var corkscrew_rolled_deg := 0.0   # how far round the corkscrew he has rolled
+var corkscrew_time := 0.0         # seconds since the corkscrew began
+## The force on him through his belly ("his weight"s, the G his rider feels
+## pressing into the saddle; negative = lifted out of it), this frame.
+var belly_g := 0.0
+var _cork_stopping := false       # catching the spin, to come out upright
+## True while he's catching the corkscrew's spin at the end (his wings come
+## back to even then).
+var corkscrew_catching: bool:
+	get:
+		return corkscrew_side != 0 and _cork_stopping
+var _cork_start_climb := 0.0      # the climb angle he held when it began (radians)
+var _cork_push_left := 0.0        # seconds of the outside wing's opening push still to come
 ## How high the physics point is above the ground when his lowest foot is
 ## touching it, in feet. Not a setting: it's measured from his actual pose
 ## every frame (see _place), because standing crouches lower than running,
@@ -568,11 +628,26 @@ func begin() -> void:
 
 
 ## Puts him back at the start height and speed, level, facing the start way.
+## Starts a corkscrew to the right (side 1) or left (-1), if he's flying.
+func start_corkscrew(side: int) -> void:
+	if not flying or on_ground or fallen or side == 0 or corkscrew_side != 0:
+		return
+	corkscrew_side = 1 if side > 0 else -1
+	# The climb angle he was holding, to pick back up afterwards.
+	var was: Vector3 = _hold_d if _hold_active else velocity.normalized()
+	_cork_start_climb = asin(clampf(was.y, -1.0, 1.0))
+	corkscrew_rolled_deg = 0.0
+	corkscrew_time = 0.0
+	_cork_stopping = false
+	_cork_push_left = corkscrew_push_seconds
+
+
 func restart() -> void:
 	if fallen:
 		fallen = false
 		rig.stop_ragdoll()
 	# He starts in the air: not standing on anything, holding no direction yet.
+	corkscrew_side = 0
 	_hold_memory = false
 	_hold_active = false
 	on_ground = false
@@ -640,12 +715,15 @@ func _process(delta: float) -> void:
 	_read_body(f)
 	_update_hanging(f)
 	_read_wing_shape(f)
+	_corkscrew_update(f)
 	_air_forces(f)
 	_wingbeat(f)
 	var cmd := _steering(f)
 	var turn := _turning_forces(f, cmd)
 	turn = _body_poses(f, cmd, turn)
 	_spin_and_turn(f, turn)
+	# The force he feels through his belly: every push on him except gravity.
+	belly_g = (f.acc + Vector3(0.0, G, 0.0)).dot(f.body_up) / G
 	if not _move(f):
 		return   # (he fell off a cliff: he's limp now)
 	_ground(f)
@@ -804,6 +882,22 @@ func _air_forces(f: Frame) -> void:
 		if plate > 0.0:
 			lift_dir = lift_dir.lerp(body_up, plate).normalized()
 		var lift_acc := lift_dir * lift_k * speed * speed * cl * f.lift_shape * (1.0 + ground_effect_lift * ge)
+		if corkscrew_side != 0:
+			# Corkscrewing: he sets his wings to pull exactly what the spiral
+			# needs, as far as they can before stalling. (cl then becomes the
+			# angle that pull takes, for the drag below.)
+			var air_k := lift_k * speed * speed * maxf(f.lift_shape, 0.05)
+			var most := minf(_lift_coefficient(stall_angle) * air_k, corkscrew_max_pull_g * G)
+			var pull := clampf(_corkscrew_pull(f, vdir), minf(corkscrew_min_pull_g * G, most), most)
+			cl = pull / air_k
+			lift_acc = lift_dir * pull
+			# The opening push from his outside wing: through his belly and
+			# forward. He times it for when his belly faces into the turn (he's
+			# banked that way), so it drives him round instead of just up; it
+			# lasts Corkscrew Push Seconds in all, in the first half turn.
+			if _cork_push_left > 0.0 and corkscrew_rolled_deg < 180.0 and body_up.dot(_cork_into_turn(vdir)) > 0.5:
+				_cork_push_left -= f.delta
+				f.acc += (body_up * corkscrew_push_g + f.body_fwd * corkscrew_push_thrust_g) * G
 		f.acc += lift_acc
 		f.lift_up = lift_acc.y
 	var drag := f.drag_k * speed * speed * f.drag_shape * (0.6 + 0.4 * cl * cl * (1.0 - ground_effect_drag * ge))
@@ -913,7 +1007,13 @@ func _steering(f: Frame) -> Vector2:
 	# his feet, not hanging in a hover). (Uses how much he's hanging right now,
 	# not the eased body pose, so steering lets go the moment he's slow enough
 	# to hang.)
-	f.holding = pen.pen_touching and _hang < 0.5 and not on_ground
+	f.holding = pen.pen_touching and _hang < 0.5 and not on_ground and corkscrew_side == 0
+	if corkscrew_side != 0:
+		# The corkscrew flies his wings (see _turning_forces). Afterwards,
+		# Hold steering picks up his old climb angle (see _corkscrew_update).
+		pen.steering_now = false
+		_turn_ref = Vector3.ZERO
+		return Vector2.ZERO
 	if not f.holding:
 		if _hold_active and pen.pen_touching and not on_ground and _hang >= 0.5:
 			# (Slowed into a hover: remember the angle he was holding.)
@@ -975,6 +1075,13 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	# Roll: the twisting wings, a folded wing, and a slight return to level.
 	turn.z = (roll_power * roll_cmd + fold_roll_power * fold_cmd) * control
 	turn.z -= roll_steadiness * sin(deg_to_rad(lean_deg)) * air * (1.0 - hang_pose)
+	if corkscrew_side != 0:
+		# Corkscrewing: his wings hold the spin at one turn per Corkscrew
+		# Seconds, then catch it so he comes out the right way up. (The air
+		# slows any spin - see _spin_and_turn - so they also make up for that.)
+		var damp := spin_damping * (1.0 + sqrt(air))
+		var want := 0.0 if _cork_stopping else TAU / corkscrew_seconds * float(corkscrew_side)
+		turn.z = want * damp + (want - spin.z) * corkscrew_roll_grip
 	# Yaw: the nose swinging toward his path (sideways), and a flared wing.
 	# (A flared pivot wing also loosens the weathervane, so he can swing round.)
 	turn.y = -yaw_steadiness * (1.0 - 0.7 * absf(flare_diff)) * sin(f.sideslip) * air * (1.0 - hang_pose) - flare_spin_power * flare_diff * control
@@ -1002,7 +1109,7 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	# upright part), and only while he's the right way up, so slow loops and
 	# rolls still go all the way round. (Not in Hold steering: there,
 	# centered means hold the angle he's at.)
-	var slow_beat := f.stroke * (1.0 - minf(air, 1.0)) * maxf(cos(deg_to_rad(lean_deg)), 0.0) * (0.0 if f.holding else 1.0)
+	var slow_beat := f.stroke * (1.0 - minf(air, 1.0)) * maxf(cos(deg_to_rad(lean_deg)), 0.0) * (0.0 if f.holding or corkscrew_side != 0 else 1.0)
 	turn.z -= slow_flight_upright * sin(deg_to_rad(lean_deg)) * slow_beat * (1.0 - absf(roll_cmd))
 	turn.x -= slow_flight_upright * sin(deg_to_rad(pitch_deg)) * slow_beat * (1.0 - absf(pitch_cmd))
 	# The air's turning forces fade out as he settles into a hover, and on his
@@ -1403,6 +1510,61 @@ func _pick_held_direction(tilting: bool, t: Vector2, body_right: Vector3, body_f
 		if t.x != 0.0:
 			_tilt_had_pitch = true
 	_hold_was_tilting = tilting
+
+
+## The corkscrew, each frame: counts how far round he has rolled, decides when
+## to catch the spin so he comes out the right way up, and ends it.
+func _corkscrew_update(f: Frame) -> void:
+	if corkscrew_side == 0:
+		return
+	if on_ground or _hang >= 0.5:
+		corkscrew_side = 0
+		return
+	corkscrew_time += f.delta
+	corkscrew_rolled_deg += rad_to_deg(spin.z * f.delta) * float(corkscrew_side)
+	# Catch the spin when, slowing at the rate his wings and the air can, he'd
+	# stop right at a full turn. (Caught with a grip of k, plus the air's own
+	# slowing d, a spin of w dies away smoothly and carries him w / (k + d)
+	# radians further.)
+	var w := absf(spin.z)
+	var slowing := corkscrew_roll_grip + spin_damping * (1.0 + sqrt(f.air))
+	var stop_deg := rad_to_deg(w / maxf(slowing, 0.1))
+	if not _cork_stopping and corkscrew_rolled_deg + stop_deg >= 360.0:
+		_cork_stopping = true
+	# Done once the spin is caught and his wings are back to even (a wing still
+	# folded more than the other would start rolling him again).
+	var fold := clampf(rig._wing_r, 0.0, 1.0) - clampf(rig._wing_l, 0.0, 1.0)
+	if (_cork_stopping and w < 0.3 and absf(fold) < 0.15) or corkscrew_time > corkscrew_give_up_seconds:
+		corkscrew_side = 0
+		# Like a turn let go (see Hold steering, rule 3): Hold steering picks
+		# up the climb angle he held before the corkscrew, on his new heading,
+		# rather than the nose-low angle the spiral leaves him at.
+		var face := Vector3(f.body_fwd.x, 0.0, f.body_fwd.z)
+		if face.length() > 0.05:
+			_hold_d = face.normalized() * cos(_cork_start_climb) + Vector3.UP * sin(_cork_start_climb)
+			var r0 := _hold_d.cross(Vector3.UP).normalized()
+			_hold_r = r0 if r0.dot(f.body_right) >= 0.0 else -r0
+			_hold_active = true
+			_hold_was_tilting = false
+
+
+## How hard he pulls through his belly while corkscrewing (feet/s/s). He
+## spirals round a line that bends into the turn and (with Corkscrew Hold
+## Height) holds his weight up. Rolling, his belly sweeps all the way round,
+## so he pulls harder when it faces the way the line needs to go and less
+## when it faces away; on average that's exactly the bend and the support.
+## (Over a steady roll, a pull of 2 x (belly . need) averages out to "need".)
+func _corkscrew_pull(f: Frame, vdir: Vector3) -> float:
+	var need := (Vector3.UP * corkscrew_hold_height + _cork_into_turn(vdir) * corkscrew_turn_g) * G
+	return corkscrew_pull_g * G + 2.0 * f.body_up.dot(need)
+
+
+## Level, sideways, toward the inside of the corkscrew's turn (from his path).
+func _cork_into_turn(vdir: Vector3) -> Vector3:
+	var flat := Vector3(vdir.x, 0.0, vdir.z)
+	if flat.length() < 0.05:
+		return Vector3.ZERO
+	return flat.normalized().cross(Vector3.UP) * float(corkscrew_side)
 
 
 ## The steering never pulls his wings past stalling (or pushes them past

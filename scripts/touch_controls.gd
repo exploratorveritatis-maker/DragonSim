@@ -87,21 +87,26 @@ var editing := false:
 ## height. Lower = he sinks slowly once stopped; higher = he climbs.
 @export_range(0.0, 0.1, 0.001) var brake_pressure: float = 0.01
 
-@export_group("Barrel roll (both sticks)")
+@export_group("Corkscrew (both sticks)")
+## Both sticks pushed hard the same way sideways start a corkscrew: a roll that
+## spirals him round to a new heading that way (the pull is automatic). The
+## corkscrew itself - its speed, how sharply it turns, the forces - is set on
+## the Flight node (Corkscrew group); these are just the sticks' part.
+##
 ## How far both sticks must be pushed sideways (the same way) to start a
-## barrel roll (0 to 1). (0.6 in the Red Wyvern.)
+## corkscrew (0 to 1). (0.6 in the Red Wyvern.)
 @export_range(0.3, 1.0, 0.05) var barrel_roll_from: float = 0.6
-## Both sticks must come back inside this before another barrel roll can
+## Both sticks must come back inside this before another corkscrew can
 ## start (0.4 in the Red Wyvern).
 @export_range(0.1, 0.9, 0.05) var barrel_roll_rearm: float = 0.4
-## He keeps turning for a moment after the wing unfolds, so the wing unfolds
-## early: when he's this many seconds of turning (at the speed he's rolling
-## right then) from being all the way round. Because it's measured in time, a
-## faster roll unfolds further from the end, so he comes out upright at any
-## Fold Roll Power. Comes out still leaning the way he rolled (stops short):
-## lower it; comes out leaning the other way (rolls past): raise it.
-@export_range(0.0, 0.6, 0.01) var roll_coast_seconds: float = 0.2
-## After a roll he levels his wings himself, like the pen being lifted but
+## How far his wings tuck while he corkscrews (0 = open, 1 = fully tucked).
+## Tucked wings spin quicker and drag less, but can't pull as hard, so too
+## much tuck makes a wider, weaker spiral at low speed.
+@export_range(0.0, 1.0, 0.05) var corkscrew_tuck: float = 0.3
+## How far his outside wing reaches out (and his inside wing folds) while he
+## corkscrews: the look of the outside wing's push (0 to 1).
+@export_range(0.0, 1.0, 0.05) var corkscrew_reach: float = 0.4
+## After a corkscrew he levels his wings himself, like the pen being lifted but
 ## quicker: banking back against whatever lean he comes out with, for up to
 ## Level Out Seconds or until he's within 3 degrees of upright. Moving the
 ## left stick sideways takes over straight away. 0 = no levelling out.
@@ -114,8 +119,6 @@ var editing := false:
 ## heading, so he eases off before he gets upright instead of swinging past.
 ## Wobbles past upright: raise it; levels out sluggishly: lower it.
 @export_range(0.0, 0.5, 0.01) var level_out_lookahead: float = 0.15
-## Safety: a roll that hasn't finished after this many seconds stops anyway.
-@export_range(0.5, 10.0, 0.1) var roll_give_up_seconds: float = 4.0
 
 @export_group("Breath button")
 ## Size of the breath button (layout pixels).
@@ -128,15 +131,11 @@ var _breath: _BreathButton
 ## Negative = not moved yet: the default spot, above the right thumb.
 var breath_spot := Vector2(-1.0, -1.0)
 
-# The barrel roll in progress.
-var _roll_dir := 0              # -1 = rolling left, 1 = right, 0 = not rolling
+# The corkscrew in progress (Flight flies it; these follow it).
+var _roll_dir := 0              # -1 = corkscrewing left, 1 = right, 0 = not
 var _roll_done := 0.0           # degrees rolled so far
-var _roll_time := 0.0           # seconds since it started
 var _roll_armed := true         # sticks have come back since the last one
-var _prev_right := Vector3.ZERO # his right-hand direction last frame (to measure the roll)
-var _roll_rate := 0.0           # how fast he's rolling, in the roll's direction (degrees per second)
 var _level_left := 0.0          # seconds of levelling out left after a roll
-var _prev_lean := 0.0           # his lean last frame (to see where it's heading)
 
 
 func _ready() -> void:
@@ -267,12 +266,15 @@ func _process(delta: float) -> void:
 		yaw = r.x
 		if brake > 0.0:
 			slide = Vector2(r.x, -brake)
-		# Barrel roll: both sticks hard the same way. While it runs, that
-		# side's wing folds (the pen's side slide) and he banks hard that way.
-		var roll_side := _barrel_roll(l.x, r.x, delta)
+		# Corkscrew: both sticks hard the same way. While it runs, his wings
+		# tuck part way and his outside wing reaches out (the pen's slide,
+		# forward and to the side); Flight flies the spiral itself.
+		var roll_side := _corkscrew(l.x, r.x)
 		if roll_side != 0:
-			slide = Vector2(float(roll_side), 0.0)
-			tilt.x = float(roll_side)
+			# (Catching the spin at the end, his wings open back out even.)
+			if not flight.corkscrew_catching:
+				slide = Vector2(float(roll_side) * corkscrew_reach, corkscrew_tuck)
+			tilt = Vector2.ZERO
 		elif _level_left > 0.0:
 			tilt.x = _level_out(l.x, delta)
 	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0
@@ -286,27 +288,22 @@ func _process(delta: float) -> void:
 	pen.tail_turns_level = _roll_dir != 0 or _level_left > 0.0
 
 
-## The barrel roll: starts when both sticks are pushed hard the same way
-## sideways, then keeps the wing folded until he's come all the way round.
-## Returns which way to roll this frame (-1, 0 or 1).
-func _barrel_roll(lx: float, rx: float, delta: float) -> int:
-	_measure_roll()
+## The corkscrew: starts one (on Flight) when both sticks are pushed hard the
+## same way sideways, and follows it until Flight says it's done; then he
+## levels out. Returns which way he's corkscrewing (-1, 0 or 1).
+func _corkscrew(lx: float, rx: float) -> int:
+	if flight == null:
+		return 0
 	if _roll_dir == 0 and _roll_armed and absf(lx) >= barrel_roll_from and absf(rx) >= barrel_roll_from and signf(lx) == signf(rx):
-		_roll_dir = 1 if lx > 0.0 else -1
-		_roll_done = 0.0
-		_roll_time = 0.0
+		flight.start_corkscrew(1 if lx > 0.0 else -1)
 		_roll_armed = false
 	if absf(lx) < barrel_roll_rearm or absf(rx) < barrel_roll_rearm:
 		_roll_armed = true
-	if _roll_dir != 0:
-		_roll_time += delta
-		# Unfold once the turning he'll keep after letting go (his roll speed
-		# times Roll Coast Seconds) would carry him the rest of the way round.
-		var coast := maxf(_roll_rate, 0.0) * roll_coast_seconds
-		if _roll_done + coast >= 360.0 or _roll_time > roll_give_up_seconds:
-			_roll_dir = 0
-			_level_left = level_out_seconds
-			_prev_lean = flight.lean_deg if flight != null else 0.0
+	var was := _roll_dir
+	_roll_dir = flight.corkscrew_side
+	_roll_done = flight.corkscrew_rolled_deg
+	if was != 0 and _roll_dir == 0:
+		_level_left = level_out_seconds
 	return _roll_dir
 
 
@@ -319,32 +316,14 @@ func _level_out(lx: float, delta: float) -> float:
 		_level_left = 0.0
 		return lx
 	var lean: float = flight.lean_deg
-	var heading := wrapf(lean - _prev_lean, -180.0, 180.0) / maxf(delta, 0.001)
-	_prev_lean = lean
+	# Which way, and how fast, his lean is heading (degrees per second): his
+	# roll speed (+ = rolling right, leaning further right).
+	var heading := rad_to_deg(flight.spin.z)
 	_level_left -= delta
 	var ahead := lean + heading * level_out_lookahead
 	if absf(lean) < 3.0 and absf(heading) < 20.0:
 		_level_left = 0.0
 	return clampf(-ahead / level_out_full_bank_degrees, -1.0, 1.0)
-
-
-## Adds up how far he has rolled (in the roll's direction) since last frame,
-## from how his right-hand side turned around his nose.
-func _measure_roll() -> void:
-	if flight == null:
-		return
-	var fwd: Vector3 = (flight.attitude * flight._fwd_flat).normalized()
-	var right: Vector3 = (flight.attitude * flight._fwd_flat.cross(Vector3.UP)).normalized()
-	if _roll_dir != 0 and _prev_right != Vector3.ZERO:
-		# Turning about his nose so his right side goes down = rolling right (+).
-		var step := rad_to_deg(_prev_right.signed_angle_to(right, fwd)) * float(_roll_dir)
-		_roll_done += step
-		var dt := get_process_delta_time()
-		if dt > 0.0:
-			_roll_rate = step / dt
-	else:
-		_roll_rate = 0.0
-	_prev_right = right
 
 
 func _draw() -> void:
