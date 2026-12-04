@@ -230,6 +230,7 @@ func _process(delta: float) -> void:
 		# Not in use: hand the tail and the brake's nose back to the pen.
 		pen.tail_yaw = 0.0
 		pen.brake_keeps_nose = false
+		pen.tail_turns_level = false
 	if not visible or pen == null or editing:
 		breath_held = false
 		return
@@ -280,6 +281,9 @@ func _process(delta: float) -> void:
 	pen.pen_tilt = tilt
 	pen.pen_slide = slide if active else Vector2.ZERO
 	pen.tail_yaw = yaw
+	# During a roll (and levelling out after it), the tail turns him around
+	# the horizon, so holding it over makes a turning barrel roll.
+	pen.tail_turns_level = _roll_dir != 0 or _level_left > 0.0
 
 
 ## The barrel roll: starts when both sticks are pushed hard the same way

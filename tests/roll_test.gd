@@ -5,6 +5,7 @@ extends Node
 
 const MPH := 1.46667
 const POWERS := [44.0]
+const TAIL_TURNS := [1.0, 3.0, 6.0]
 
 var lines: Array[String] = []
 var game
@@ -33,42 +34,45 @@ func _ready() -> void:
 		_set_sticks(Vector2.ZERO, Vector2.ZERO)
 		var flat_y: Vector3 = (fl.velocity * Vector3(1, 0, 1)).normalized()
 		lines.append("yaw only %.2f s: turned %+.0f deg" % [yaw_s, -rad_to_deg(d_y.signed_angle_to(flat_y, Vector3.UP))])
-	for power in POWERS:
-		fl.fold_roll_power = power
-		for held in [false, true]:
-			await _restart()
-			var p0: Vector3 = fl.position_ft
-			var d0: Vector3 = (fl.velocity * Vector3(1, 0, 1)).normalized()
-			# Flick: both sticks for 0.12 s. Held: both sticks to start it,
-			# then the right stick (tail) stays over until the roll ends.
-			var t := 0.0
-			while t < 0.12:
-				_set_sticks(Vector2(1, 0), Vector2(1, 0))
-				await get_tree().process_frame
-				t += get_process_delta_time()
-			_set_sticks(Vector2.ZERO, Vector2(1, 0) if held else Vector2.ZERO)
-			while sticks._roll_dir != 0 and t < 6.0:
-				await get_tree().process_frame
-				t += get_process_delta_time()
-			_set_sticks(Vector2.ZERO, Vector2.ZERO)
-			var roll_time := t
-			lines.append("   at unfold: lean %+.0f, rolling %.0f deg/s, wing fold %.2f" % [fl.lean_deg, sticks._roll_rate, fl.rig._wing_r - fl.rig._wing_l])
-			var rolled: float = sticks._roll_done
-			var settle := 0.0
-			var worst_lean := 0.0
-			var trace := "   after:"
-			var next_mark := 0.0
-			while settle < 1.0:
-				await get_tree().process_frame
-				settle += get_process_delta_time()
-				worst_lean = maxf(worst_lean, absf(fl.lean_deg))
-				if settle >= next_mark:
-					trace += " %.1fs %+.0f" % [settle, fl.lean_deg]
-					next_mark += 0.1
-			lines.append(trace)
-			var flat: Vector3 = (fl.velocity * Vector3(1, 0, 1)).normalized()
-			var turn := -rad_to_deg(d0.signed_angle_to(flat, Vector3.UP))
-			lines.append("power %2.0f %s: rolled %3.0f deg in %.2f s; 1 s later lean %+.0f (swung up to %.0f); turned %+.0f deg; height %+.0f ft; speed %.0f mph" % [power, "yaw held " if held else "flick    ", rolled, roll_time, fl.lean_deg, worst_lean, turn, fl.position_ft.y - p0.y, fl.velocity.length() / MPH])
+	# Rolls: a flick (no tail), then with the right stick (tail) held over
+	# through the roll and the levelling out, at several Roll Tail Turn
+	# strengths, rolling right and left.
+	var runs := [[1.0, 0.0, false]]
+	for tt in TAIL_TURNS:
+		runs.append([1.0, tt, true])
+	runs.append([-1.0, TAIL_TURNS[1], true])
+	for run in runs:
+		var side: float = run[0]
+		fl.roll_tail_turn = run[1]
+		var held: bool = run[2]
+		await _restart()
+		var p0: Vector3 = fl.position_ft
+		var d0: Vector3 = (fl.velocity * Vector3(1, 0, 1)).normalized()
+		var n0: Vector3 = (fl.attitude * fl._fwd_flat * Vector3(1, 0, 1)).normalized()
+		var t := 0.0
+		while t < 0.12:
+			_set_sticks(Vector2(side, 0), Vector2(side, 0))
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		var r_hold := Vector2(side, 0) if held else Vector2.ZERO
+		_set_sticks(Vector2.ZERO, r_hold)
+		var rolled := 0.0
+		var roll_time := 0.0
+		var worst_pitch := 0.0
+		while (sticks._roll_dir != 0 or sticks._level_left > 0.0) and t < 6.0:
+			if sticks._roll_dir != 0:
+				rolled = sticks._roll_done
+				roll_time = t
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			worst_pitch = maxf(worst_pitch, absf(fl.pitch_deg))
+		_set_sticks(Vector2.ZERO, Vector2.ZERO)
+		var t_level := t
+		var turn_level := -rad_to_deg(d0.signed_angle_to((fl.velocity * Vector3(1, 0, 1)).normalized(), Vector3.UP))
+		await _wait(1.0)
+		var turn := -rad_to_deg(d0.signed_angle_to((fl.velocity * Vector3(1, 0, 1)).normalized(), Vector3.UP))
+		var nose := -rad_to_deg(n0.signed_angle_to((fl.attitude * fl._fwd_flat * Vector3(1, 0, 1)).normalized(), Vector3.UP))
+		lines.append("%s %s tail turn %.0f: rolled %3.0f deg in %.2f s, level at %.2f s; path turned %+.0f deg by then, %+.0f deg 1 s later (nose %+.0f); lean %+.0f; nose up/down at most %.0f deg; height %+.0f ft; speed %.0f mph" % ["RIGHT" if side > 0 else "LEFT ", "tail held" if held else "flick    ", fl.roll_tail_turn, rolled, roll_time, t_level, turn_level, turn, nose, fl.lean_deg, worst_pitch, fl.position_ft.y - p0.y, fl.velocity.length() / MPH])
 	var f := FileAccess.open("res://tests/roll_report.txt", FileAccess.WRITE)
 	f.store_string("\n".join(lines))
 	f.close()

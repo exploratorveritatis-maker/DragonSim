@@ -66,6 +66,11 @@ var brake_keeps_nose := false
 ## the touch sticks' right stick sideways, for a gentle yaw that costs almost
 ## no speed. The pen doesn't use it (always 0).
 var tail_yaw := 0.0
+## Set by the touch sticks during a barrel roll (and the levelling out after
+## it): while true, the tail turns him around the horizon (the world's up)
+## instead of around his own body, so holding it over keeps turning him the
+## same way even while he's upside down - a turning barrel roll.
+var tail_turns_level := false
 
 ## Is the pen touching the screen? (False = hovering above it.)
 var pen_touching := false

@@ -206,6 +206,12 @@ var flying := true
 ## same time also flares that wing for a sharper, slower turn. Higher = a
 ## quicker tail turn.
 @export_range(0.0, 20.0, 0.1) var tail_rudder_power: float = 2.0
+## During a touch-stick barrel roll, the tail turns him around the horizon
+## (so it keeps turning him the same way even upside down), this many times as
+## hard as Tail Rudder Power. 1 = the same gentle turn as flying straight;
+## higher = a roll that sweeps round further while the right stick is held.
+## 0 = the tail does nothing during a roll.
+@export_range(0.0, 10.0, 0.1) var roll_tail_turn: float = 1.0
 ## How hard flaring both wings (sliding back) swings his body nose-up, to
 ## brake and settle into a hover. (Not with the touch sticks, where the
 ## brake keeps his nose where the left stick puts it.)
@@ -973,7 +979,16 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	# (A flared pivot wing also loosens the weathervane, so he can swing round.)
 	turn.y = -yaw_steadiness * (1.0 - 0.7 * absf(flare_diff)) * sin(f.sideslip) * air * (1.0 - hang_pose) - flare_spin_power * flare_diff * control
 	# The tail as a rudder (touch sticks): + tail_yaw swings him right.
-	turn.y -= tail_rudder_power * pen.tail_yaw * control
+	# Normally it swings him around his own body. During a barrel roll it
+	# swings him around the world's up instead (split into the part his body
+	# can yaw and the part it must pitch, for how he's turned right then), so
+	# the turn keeps going the same way all the way round the roll.
+	if pen.tail_turns_level:
+		var spin_world: Vector3 = Vector3.UP * (-tail_rudder_power * roll_tail_turn * pen.tail_yaw * control)
+		turn.x += spin_world.dot(f.body_right)
+		turn.y += spin_world.dot(f.body_up)
+	else:
+		turn.y -= tail_rudder_power * pen.tail_yaw * control
 	# Pen lifted off the screen (hovering the pen): his wings go neutral and he
 	# levels himself - upright, nose to the horizon - like a bird recovering
 	# when the controls are let go. Touch the pen again to take over.
