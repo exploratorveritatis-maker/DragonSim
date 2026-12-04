@@ -435,7 +435,7 @@ func _build_ui() -> void:
 	_header(left, "Controls")
 	var scheme := OptionButton.new()
 	scheme.add_item("Controls: S Pen (fields below)")
-	scheme.add_item("Controls: twin sticks (left = speed & steer, right = dive, climb & roll)")
+	scheme.add_item("Controls: touch sticks (floating; left = nose & bank, right = throttle, brake & yaw)")
 	scheme.item_selected.connect(func(i):
 		use_touch = i == 1
 		touch.visible = use_touch

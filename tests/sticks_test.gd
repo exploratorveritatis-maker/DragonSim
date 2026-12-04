@@ -1,6 +1,6 @@
 extends Node
-## Twin-stick check (a quick tool, not part of the game). Opens the mobile
-## scene with the twin sticks, holds each stick move for real (game time),
+## Touch-stick check (a quick tool, not part of the game). Opens the mobile
+## scene with the touch sticks, holds each stick move for real (game time),
 ## and measures what the dragon does. Writes res://tests/sticks_report.txt,
 ## then closes. Takes about a minute.
 
@@ -22,93 +22,80 @@ func _ready() -> void:
 	sticks = game.sticks
 	lines.append("controls: sticks visible %s, pen pad visible %s, pen reader on %s" % [sticks.visible, game.pad.visible, game.reader.enabled])
 
-	# Plain glide, no sticks (baseline for the roll's sideways shift).
+	# Plain glide, no sticks (baseline for the barrel roll's sideways shift).
 	await _restart()
 	var a := _snap()
 	await _hold(Vector2.ZERO, Vector2.ZERO, 3.0)
 	var glide := _since(a)
 	lines.append("GLIDE 3 s, no sticks: speed %.0f -> %.0f mph, height %+.0f ft" % [a.speed, _mph(), glide.dh])
 
-	# Throttle: left stick full forward.
+	# Throttle: right stick full up.
 	await _restart()
 	a = _snap()
-	await _hold(Vector2(0, 1), Vector2.ZERO, 3.0)
-	lines.append("THROTTLE full 3 s: speed %.0f -> %.0f mph, height %+.0f ft, flap pressure %.2f" % [a.speed, _mph(), _since(a).dh, game.rig.flap_pressure])
+	await _hold(Vector2.ZERO, Vector2(0, 1), 3.0)
+	lines.append("THROTTLE (right up) 3 s: speed %.0f -> %.0f mph, height %+.0f ft, flap pressure %.2f" % [a.speed, _mph(), _since(a).dh, game.rig.flap_pressure])
 
-	# Brake to a stop, then keep holding: should hang at one height.
+	# Brake to a stop (right stick down), then keep holding.
 	await _restart()
 	a = _snap()
 	var t := 0.0
 	var top := -1e9
 	while _mph() > 1.0 and t < 12.0:
-		await _hold(Vector2(0, -1), Vector2.ZERO, 0.1)
+		await _hold(Vector2.ZERO, Vector2(0, -1), 0.1)
 		t += 0.1
 		top = maxf(top, fl.position_ft.y - a.y)
-	lines.append("BRAKE full: %.0f -> %.1f mph in %.1f s; height change while braking %+.0f ft (highest %+.0f)" % [a.speed, _mph(), t, fl.position_ft.y - a.y, top])
+	lines.append("BRAKE (right down): %.0f -> %.1f mph in %.1f s; height change while braking %+.0f ft (highest %+.0f)" % [a.speed, _mph(), t, fl.position_ft.y - a.y, top])
 	var h0: float = fl.position_ft.y
 	var lo := 1e9
 	var hi := -1e9
 	for i in 60:
-		await _hold(Vector2(0, -1), Vector2.ZERO, 0.1)
+		await _hold(Vector2.ZERO, Vector2(0, -1), 0.1)
 		lo = minf(lo, fl.position_ft.y - h0)
 		hi = maxf(hi, fl.position_ft.y - h0)
 	lines.append("  ...held 6 s more: height %+.1f ft after 6 s (bobbing %+.1f to %+.1f ft), speed %.1f mph" % [fl.position_ft.y - h0, lo, hi, _mph()])
 
-	# Dive: right stick full forward.
+	# Nose up / down: left stick up / down.
 	await _restart()
 	a = _snap()
-	await _hold(Vector2.ZERO, Vector2(0, 1), 2.0)
-	lines.append("DIVE (right full forward) 2 s: pitch %+.0f deg, wings tucked L %.2f R %.2f, speed %.0f -> %.0f mph" % [fl.pitch_deg, game.rig.wing_left, game.rig.wing_right, a.speed, _mph()])
-	await _restart()
-	await _hold(Vector2.ZERO, Vector2(0, 0.6), 2.0)
-	lines.append("  ...right 60%% forward (below the tuck point): pitch %+.0f deg, wings L %.2f R %.2f" % [fl.pitch_deg, game.rig.wing_left, game.rig.wing_right])
-
-	# Climb: right stick full back.
+	await _hold(Vector2(0, 1), Vector2.ZERO, 2.0)
+	lines.append("CLIMB (left up) 2 s: pitch %+.0f deg, height %+.0f ft" % [fl.pitch_deg, _since(a).dh])
 	await _restart()
 	a = _snap()
-	await _hold(Vector2.ZERO, Vector2(0, -1), 2.0)
-	lines.append("CLIMB (right full back) 2 s: pitch %+.0f deg, height %+.0f ft" % [fl.pitch_deg, _since(a).dh])
+	await _hold(Vector2(0, -1), Vector2.ZERO, 2.0)
+	lines.append("DIVE (left down) 2 s: pitch %+.0f deg, speed %.0f -> %.0f mph" % [fl.pitch_deg, a.speed, _mph()])
 
-	# Steering: left stick full right.
+	# Bank turn: left stick full right.
 	await _restart()
 	a = _snap()
 	await _hold(Vector2(1, 0), Vector2.ZERO, 3.0)
-	lines.append("STEER (left full right) 3 s: turned %+.0f deg, lean %+.0f deg, height %+.0f ft" % [_since(a).turn, fl.lean_deg, _since(a).dh])
+	lines.append("BANK (left full right) 3 s: turned %+.0f deg, lean %+.0f deg, height %+.0f ft" % [_since(a).turn, fl.lean_deg, _since(a).dh])
 
-	# Flick right: a quick dodge roll.
+	# Yaw: right stick full right (that wing flares).
 	await _restart()
 	a = _snap()
-	await _hold(Vector2.ZERO, Vector2(1, 0), 0.12)
-	var tr := 0.12
-	while sticks._roll_dir != 0 and tr < 5.0:
+	await _hold(Vector2.ZERO, Vector2(1, 0), 2.0)
+	lines.append("YAW (right full right) 2 s: turned %+.0f deg, lean %+.0f deg, speed %.0f -> %.0f mph, wings L %.2f R %.2f" % [_since(a).turn, fl.lean_deg, a.speed, _mph(), game.rig.wing_left, game.rig.wing_right])
+
+	# Barrel roll: both sticks hard right for a moment.
+	await _restart()
+	a = _snap()
+	await _hold(Vector2(1, 0), Vector2(1, 0), 0.15)
+	var roll_t := 0.15
+	while sticks._roll_dir != 0 and roll_t < 6.0:
 		await _hold(Vector2.ZERO, Vector2.ZERO, 0.05)
-		tr += 0.05
+		roll_t += 0.05
 	var rolled: float = sticks._roll_done
-	await _hold(Vector2.ZERO, Vector2.ZERO, 3.0 - tr)
+	await _hold(Vector2.ZERO, Vector2.ZERO, maxf(3.0 - roll_t, 0.0))
 	var fr := _since(a)
-	lines.append("FLICK RIGHT (0.12 s): rolled %.0f deg in %.2f s, lean after %+.0f deg; over 3 s moved %+.0f ft to his right (plain glide: %+.0f), height %+.0f ft (glide %+.0f)" % [rolled, tr, fl.lean_deg, fr.side, glide.side, fr.dh, glide.dh])
-
-	# Hold right 1.5 s, then let go: keeps rolling, then finishes the roll.
+	lines.append("BARREL ROLL RIGHT: rolled %.0f deg in %.2f s, lean after %+.0f deg; turned %+.0f deg; over %.1f s moved %+.0f ft to his right (plain glide over 3 s: %+.0f), height %+.0f ft" % [rolled, roll_t, fl.lean_deg, fr.turn, maxf(3.0, roll_t), fr.side, glide.side, fr.dh])
 	await _restart()
-	a = _snap()
-	await _hold(Vector2.ZERO, Vector2(1, 0), 1.5)
-	var held_roll: float = sticks._roll_done
-	tr = 0.0
-	while sticks._roll_dir != 0 and tr < 5.0:
+	await _hold(Vector2(-1, 0), Vector2(-1, 0), 0.15)
+	roll_t = 0.15
+	while sticks._roll_dir != 0 and roll_t < 6.0:
 		await _hold(Vector2.ZERO, Vector2.ZERO, 0.05)
-		tr += 0.05
+		roll_t += 0.05
 	await _hold(Vector2.ZERO, Vector2.ZERO, 0.5)
-	lines.append("HOLD RIGHT 1.5 s: %.0f deg while held, %.0f deg total after letting go (+%.2f s), lean after %+.0f deg, height %+.0f ft" % [held_roll, sticks._roll_done, tr, fl.lean_deg, _since(a).dh])
-
-	# Flick left.
-	await _restart()
-	await _hold(Vector2.ZERO, Vector2(-1, 0), 0.12)
-	tr = 0.12
-	while sticks._roll_dir != 0 and tr < 5.0:
-		await _hold(Vector2.ZERO, Vector2.ZERO, 0.05)
-		tr += 0.05
-	await _hold(Vector2.ZERO, Vector2.ZERO, 0.5)
-	lines.append("FLICK LEFT: rolled %.0f deg in %.2f s, lean after %+.0f deg" % [sticks._roll_done, tr, fl.lean_deg])
+	lines.append("BARREL ROLL LEFT: rolled %.0f deg in %.2f s, lean after %+.0f deg" % [sticks._roll_done, roll_t, fl.lean_deg])
 
 	var f := FileAccess.open("res://tests/sticks_report.txt", FileAccess.WRITE)
 	f.store_string("\n".join(lines))
@@ -119,7 +106,8 @@ func _ready() -> void:
 
 func _restart() -> void:
 	_set_sticks(Vector2.ZERO, Vector2.ZERO)
-	sticks._stop_roll()
+	sticks._roll_dir = 0
+	sticks._roll_armed = true
 	fl.restart()
 	await _wait(0.3)
 
@@ -130,11 +118,13 @@ func _hold(l: Vector2, r: Vector2, seconds: float) -> void:
 	await _wait(seconds)
 
 
+## (Sets the sticks' values directly, as if thumbs were down and pushed that
+## far; zero = thumb lifted.)
 func _set_sticks(l: Vector2, r: Vector2) -> void:
 	sticks._left.value = l
-	sticks._left.held = l != Vector2.ZERO
+	sticks._left.finger = 0 if l != Vector2.ZERO else -99
 	sticks._right.value = r
-	sticks._right.held = r != Vector2.ZERO
+	sticks._right.finger = 1 if r != Vector2.ZERO else -99
 
 
 func _wait(seconds: float) -> void:
