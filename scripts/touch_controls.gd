@@ -23,8 +23,13 @@ extends Control
 ##                            the hold flap (Brake Pressure), so braking
 ##                            doesn't climb, and held until he's stopped he
 ##                            hangs at that height, bobbing with each beat.
-##               sideways   = yaw that way: that side's wing flares, and its
-##                            drag swings him round (at low speed, a spin).
+##               sideways   = a gentle yaw that way: his tail swings like a
+##                            rudder (Tail Rudder Power in flight.gd), costing
+##                            almost no speed.
+##               down + sideways = a sharper turn on purpose: braking while
+##                            yawing also flares that side's wing, and its drag
+##                            swings him round faster while he slows.
+##   The brake doesn't lift his nose: it stays where the left stick puts it.
 ##   BOTH sticks hard the same way sideways (left = roll, right = yaw) = a
 ##               BARREL ROLL: one full roll that way. Let both come back
 ##               toward center before the next one.
@@ -202,9 +207,14 @@ func _on_kept_clear(pos: Vector2) -> bool:
 
 
 func _process(delta: float) -> void:
+	if pen != null and (not visible or editing):
+		# Not in use: hand the tail and the brake's nose back to the pen.
+		pen.tail_yaw = 0.0
+		pen.brake_keeps_nose = false
 	if not visible or pen == null or editing:
 		breath_held = false
 		return
+	pen.brake_keeps_nose = true
 	breath_held = _breath.held
 	var l := _left.output(center_dead_zone)
 	var r := _right.output(center_dead_zone)
@@ -212,6 +222,7 @@ func _process(delta: float) -> void:
 	var tilt := Vector2.ZERO
 	var slide := Vector2.ZERO
 	var pressure := 0.0
+	var yaw := 0.0
 	if pen.on_ground:
 		# On his feet: the right stick runs and turns him (the pen's slide),
 		# and pulling the left stick up beats the wings to take off.
@@ -228,10 +239,13 @@ func _process(delta: float) -> void:
 		var brake := maxf(-r.y, 0.0)
 		if brake > 0.0:
 			pressure = brake_pressure
-		# Right stick sideways = yaw: flare that side's wing (the pen's
-		# back-and-to-the-side slide, which flares the inside wing and opens
-		# the other). It flares as far as the brake or the sideways push asks.
-		slide = Vector2(r.x, -maxf(brake, absf(r.x)))
+		# Right stick sideways = a gentle yaw, by the tail. Braking at the
+		# same time also flares that side's wing (the pen's back-and-to-the-
+		# side slide: the inside wing flares, the other opens toward glide),
+		# a sharper turn that costs speed.
+		yaw = r.x
+		if brake > 0.0:
+			slide = Vector2(r.x, -brake)
 		# Barrel roll: both sticks hard the same way. While it runs, that
 		# side's wing folds (the pen's side slide) and he banks hard that way.
 		var roll_side := _barrel_roll(l.x, r.x, delta)
@@ -243,6 +257,7 @@ func _process(delta: float) -> void:
 	pen.pen_pressure = pressure if active else 0.0
 	pen.pen_tilt = tilt
 	pen.pen_slide = slide if active else Vector2.ZERO
+	pen.tail_yaw = yaw
 
 
 ## The barrel roll: starts when both sticks are pushed hard the same way

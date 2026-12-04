@@ -194,8 +194,15 @@ var flying := true
 @export_range(0.0, 30.0, 0.1) var fold_roll_power: float = 12.0
 ## How hard flaring one wing more than the other yaws him round.
 @export_range(0.0, 20.0, 0.1) var flare_spin_power: float = 8.0
+## How hard his tail, swung to one side like a rudder, yaws him round, at
+## gliding speed (the touch sticks' right stick sideways; the pen doesn't use
+## the tail). It's a gentle turn that costs almost no speed; braking at the
+## same time also flares that wing for a sharper, slower turn. Higher = a
+## quicker tail turn.
+@export_range(0.0, 20.0, 0.1) var tail_rudder_power: float = 2.0
 ## How hard flaring both wings (sliding back) swings his body nose-up, to
-## brake and settle into a hover.
+## brake and settle into a hover. (Not with the touch sticks, where the
+## brake keeps his nose where the left stick puts it.)
 @export_range(0.0, 20.0, 0.1) var flare_nose_up: float = 3.0
 ## How strongly his nose swings back toward the way he's moving, up and down.
 ## Higher = a steadier flier that needs more pen to pull a tight loop.
@@ -301,7 +308,8 @@ var flying := true
 ## it instead of overshooting. Raise it if he overshoots; lower for snappier.
 @export_range(0.0, 2.0, 0.05) var steer_settle: float = 0.4
 ## While braking (both wings flared) the steering gives way this much, so the
-## brake can still rear him back. When you let the brake go he swings back to
+## brake can still rear him back (with the pen; the touch sticks keep the
+## nose, see Brake Keeps Nose in pen_controls.gd). When you let the brake go he swings back to
 ## the held direction. 0 = steering always wins; 1 = brake always wins.
 @export_range(0.0, 1.0, 0.05) var steer_brake_give: float = 0.8
 ## How fully his body turns with the turn his bank makes (1 = a cleanly
@@ -939,7 +947,8 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	# flipping over backwards; and the brake angle itself eases down as he
 	# comes to a stop - see Brake Settle Speed.)
 	var brake_deg := hover_angle * clampf(_brake_settle, 0.0, 1.0)
-	turn.x += flare_nose_up * flare * control * clampf((brake_deg - pitch_deg) / maxf(hover_angle, 1.0), -1.0, 1.0)
+	var nose_follows_brake := 0.0 if pen.brake_keeps_nose else 1.0
+	turn.x += flare_nose_up * flare * control * clampf((brake_deg - pitch_deg) / maxf(hover_angle, 1.0), -1.0, 1.0) * nose_follows_brake
 	# A weathervane: strongest when his nose is across the airflow, and if
 	# he's sliding backwards tail-first he flips over rather than balancing.
 	# (Pen lifted and levelling himself: the air's pull is eased off - see
@@ -957,6 +966,8 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	# Yaw: the nose swinging toward his path (sideways), and a flared wing.
 	# (A flared pivot wing also loosens the weathervane, so he can swing round.)
 	turn.y = -yaw_steadiness * (1.0 - 0.7 * absf(flare_diff)) * sin(f.sideslip) * air * (1.0 - hang_pose) - flare_spin_power * flare_diff * control
+	# The tail as a rudder (touch sticks): + tail_yaw swings him right.
+	turn.y -= tail_rudder_power * pen.tail_yaw * control
 	# Pen lifted off the screen (hovering the pen): his wings go neutral and he
 	# levels himself - upright, nose to the horizon - like a bird recovering
 	# when the controls are let go. Touch the pen again to take over.
@@ -1323,7 +1334,7 @@ func _steer_hold(body_right: Vector3, body_fwd: Vector3, fold_cmd: float, both_f
 	# steep turns hold their height.
 	var w := _turn_world(target.orthonormalized())
 	var w_no_heading := w - Vector3.UP * w.dot(Vector3.UP)
-	var pitch := clampf(rad_to_deg(w_no_heading.dot(body_right)) / steer_pitch_full_at - (spin.x - _turn_ref.x) * steer_settle, -1.0, 1.0) * (1.0 - steer_brake_give * both_flared)
+	var pitch := clampf(rad_to_deg(w_no_heading.dot(body_right)) / steer_pitch_full_at - (spin.x - _turn_ref.x) * steer_settle, -1.0, 1.0) * (1.0 - steer_brake_give * both_flared * (0.0 if pen.brake_keeps_nose else 1.0))
 	var roll := clampf(rad_to_deg(w.dot(body_fwd)) / steer_roll_full_at - spin.z * steer_settle, -1.0, 1.0) * (1.0 - absf(fold_cmd))
 	return Vector2(_stall_guard(pitch), roll)
 

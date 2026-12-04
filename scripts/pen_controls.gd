@@ -57,6 +57,16 @@ var body_lean: float:
 
 # --- Pen state (written by the pen reader) -----------------------------------
 
+## Set by the touch sticks (never by the pen): while true, braking (both
+## wings flared) doesn't swing his nose up into the brake pose, and Hold
+## steering keeps holding the nose where the left stick puts it. (With the
+## pen, the brake rears him back, as designed.)
+var brake_keeps_nose := false
+## The tail swung like a rudder, -1 (to swing him left) to 1 (right). Set by
+## the touch sticks' right stick sideways, for a gentle yaw that costs almost
+## no speed. The pen doesn't use it (always 0).
+var tail_yaw := 0.0
+
 ## Is the pen touching the screen? (False = hovering above it.)
 var pen_touching := false
 ## Pen pressure, 0 to 1, while touching. The S Pen reports as little as 0.001.

@@ -70,11 +70,39 @@ func _ready() -> void:
 	await _hold(Vector2(1, 0), Vector2.ZERO, 3.0)
 	lines.append("BANK (left full right) 3 s: turned %+.0f deg, lean %+.0f deg, height %+.0f ft" % [_since(a).turn, fl.lean_deg, _since(a).dh])
 
-	# Yaw: right stick full right (that wing flares).
+	# Yaw: right stick full right (the tail rudder), then let go.
 	await _restart()
 	a = _snap()
-	await _hold(Vector2.ZERO, Vector2(1, 0), 2.0)
-	lines.append("YAW (right full right) 2 s: turned %+.0f deg, lean %+.0f deg, speed %.0f -> %.0f mph, wings L %.2f R %.2f" % [_since(a).turn, fl.lean_deg, a.speed, _mph(), game.rig.wing_left, game.rig.wing_right])
+	var p0: float = fl.pitch_deg
+	var pmax := -999.0
+	for i in 20:
+		await _hold(Vector2.ZERO, Vector2(1, 0), 0.1)
+		pmax = maxf(pmax, fl.pitch_deg - p0)
+	var yt := _since(a)
+	lines.append("YAW (right full right) 2 s: turned %+.0f deg, speed %.0f -> %.0f mph, nose rose at most %+.0f deg, lean %+.0f deg, height %+.0f ft" % [yt.turn, a.speed, _mph(), pmax, fl.lean_deg, yt.dh])
+	var t_after: float = _since(a).turn
+	await _hold(Vector2.ZERO, Vector2.ZERO, 3.0)
+	lines.append("  ...let go 3 s: heading moved %+.0f deg more (should stay put), lean %+.0f deg" % [_since(a).turn - t_after, fl.lean_deg])
+
+	# Yaw while braking (right stick down-right): the sharper, slower turn.
+	await _restart()
+	a = _snap()
+	p0 = fl.pitch_deg
+	pmax = -999.0
+	for i in 20:
+		await _hold(Vector2.ZERO, Vector2(1, -1).normalized(), 0.1)
+		pmax = maxf(pmax, fl.pitch_deg - p0)
+	lines.append("YAW + BRAKE (right down-right) 2 s: turned %+.0f deg, speed %.0f -> %.0f mph, nose rose at most %+.0f deg, height %+.0f ft" % [_since(a).turn, a.speed, _mph(), pmax, _since(a).dh])
+
+	# The brake's nose: brake 2 s from cruise.
+	await _restart()
+	a = _snap()
+	p0 = fl.pitch_deg
+	pmax = -999.0
+	for i in 20:
+		await _hold(Vector2.ZERO, Vector2(0, -1), 0.1)
+		pmax = maxf(pmax, fl.pitch_deg - p0)
+	lines.append("BRAKE NOSE (right down) 2 s: nose rose at most %+.0f deg (pitch %+.0f -> %+.0f), speed %.0f -> %.0f mph, height %+.0f ft" % [pmax, p0, fl.pitch_deg, a.speed, _mph(), _since(a).dh])
 
 	# Barrel roll: both sticks hard right for a moment.
 	await _restart()
