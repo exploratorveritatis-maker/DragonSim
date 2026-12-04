@@ -17,7 +17,13 @@ extends "res://scripts/pose_test.gd"
 ##                  still there next time.
 ##   Readout        (top middle) - the flight readout, and the nose / bank dial.
 ##
-## Breath: the S Pen's side button, while the tip is off the screen.
+##   CONTROLS       (in the layout editor) - switches between the S Pen (the
+##                  pen pad) and the TWIN STICKS (touch_controls.gd: left =
+##                  speed & steering, right = dive, climb & roll). The sticks
+##                  can be dragged in the layout editor too. The choice is saved.
+##
+## Breath: the S Pen's side button, while the tip is off the screen (it isn't
+## reaching the game on the S25 Ultra yet). The twin sticks have no breath.
 ## Phone tilt: turns his head (the same as in the Pose Test).
 ##
 ## ON THE PC: the scene runs, but there's no pen. Holding the left mouse
@@ -29,6 +35,7 @@ extends "res://scripts/pose_test.gd"
 
 const PenReaderScript := preload("res://scripts/pen_reader.gd")
 const PenPadScript := preload("res://scripts/pen_pad.gd")
+const TwinSticksScript := preload("res://scripts/touch_controls.gd")
 ## Where the pad's spot and size are saved on the phone.
 const LAYOUT_FILE := "user://mobile_layout.cfg"
 
@@ -51,7 +58,14 @@ const LAYOUT_FILE := "user://mobile_layout.cfg"
 ## Size of the flight readout's text at the top of the screen.
 @export_range(8, 48, 1) var readout_font_size: int = 16
 
+## Which controls start in use the first time (after that, the choice made
+## in the layout editor is saved and used).
+@export_enum("S Pen", "Twin sticks") var start_controls: int = 1
+
 var reader          # reads the real S Pen (pen_reader.gd)
+var sticks          # the twin sticks (touch_controls.gd)
+var _use_sticks := false
+var _controls_btn: Button
 var pad             # the pen pad (pen_pad.gd)
 var _layout_btn: Button
 var _editor: PanelContainer
@@ -134,6 +148,12 @@ func _build_ui() -> void:
 	reader.pen = pen
 	reader.pad = pad
 	add_child(reader)
+	# The twin sticks (shown instead of the pen pad when chosen).
+	sticks = TwinSticksScript.new()
+	sticks.pen = pen
+	sticks.flight = flight
+	sticks.visible = false
+	layer.add_child(sticks)
 	# The LAYOUT button, top corner.
 	_layout_btn = Button.new()
 	_layout_btn.text = "LAYOUT"
@@ -142,7 +162,9 @@ func _build_ui() -> void:
 	_layout_btn.pressed.connect(_start_editing)
 	layer.add_child(_layout_btn)
 	_build_editor(layer)
+	_use_sticks = start_controls == 1
 	_load_layout()
+	_apply_controls()
 	get_viewport().size_changed.connect(_place_controls)
 	_place_controls()
 
@@ -165,10 +187,19 @@ func _build_editor(layer: CanvasLayer) -> void:
 	var box := VBoxContainer.new()
 	_editor.add_child(box)
 	var note := Label.new()
-	note.text = "LAYOUT (game paused)\nDrag the pen pad where you want it."
+	note.text = "LAYOUT (game paused)\nDrag the controls where you want them."
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	note.add_theme_font_size_override("font_size", 22)
 	box.add_child(note)
+	_controls_btn = Button.new()
+	_controls_btn.custom_minimum_size = Vector2(480, 64)
+	_controls_btn.add_theme_font_size_override("font_size", 22)
+	_controls_btn.pressed.connect(func():
+		_use_sticks = not _use_sticks
+		_apply_controls()
+		pad.editing = not _use_sticks
+		sticks.editing = _use_sticks)
+	box.add_child(_controls_btn)
 	var size_label := Label.new()
 	size_label.text = "Pen pad size"
 	size_label.add_theme_font_size_override("font_size", 20)
@@ -196,6 +227,7 @@ func _build_editor(layer: CanvasLayer) -> void:
 	reset.add_theme_font_size_override("font_size", 24)
 	reset.pressed.connect(func():
 		_pad_spot = Vector2(-1.0, -1.0)
+		sticks.reset_spots()
 		pad.size = Vector2(pen_pad_size, pen_pad_size)
 		_size_slider.set_value_no_signal(pen_pad_size)
 		_place_controls())
@@ -213,7 +245,8 @@ func _start_editing() -> void:
 	_editing = true
 	reader.enabled = false
 	reader._label.visible = false   # (the raw pen readings; back when play resumes)
-	pad.editing = true
+	pad.editing = not _use_sticks
+	sticks.editing = _use_sticks
 	_size_slider.set_value_no_signal(pad.size.x)
 	_editor.visible = true
 	_layout_btn.visible = false
@@ -224,11 +257,25 @@ func _start_editing() -> void:
 func _stop_editing() -> void:
 	_editing = false
 	pad.editing = false
+	sticks.editing = false
 	_editor.visible = false
 	_layout_btn.visible = true
 	_save_layout()
-	reader.enabled = true
+	_apply_controls()
 	get_tree().paused = false
+
+
+## Shows the chosen controls and switches the other ones off: the S Pen (pen
+## pad + pen reader) or the twin sticks.
+func _apply_controls() -> void:
+	pad.visible = not _use_sticks
+	sticks.visible = _use_sticks
+	reader.enabled = not _use_sticks and not _editing
+	reader.show_raw_readings = not _use_sticks
+	if _use_sticks:
+		reader._label.visible = false
+	_size_slider.editable = not _use_sticks
+	_controls_btn.text = "Controls: TWIN STICKS  (tap for S Pen)" if _use_sticks else "Controls: S PEN  (tap for twin sticks)"
 
 
 ## Puts the pad (in its saved spot, or its corner) and the LAYOUT button on
@@ -254,6 +301,9 @@ func _save_layout() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("pen_pad", "spot", _pad_spot)
 	cfg.set_value("pen_pad", "size", pad.size.x)
+	cfg.set_value("controls", "twin_sticks", _use_sticks)
+	cfg.set_value("sticks", "left", sticks.left_spot)
+	cfg.set_value("sticks", "right", sticks.right_spot)
 	cfg.save(LAYOUT_FILE)
 
 
@@ -264,3 +314,7 @@ func _load_layout() -> void:
 	_pad_spot = cfg.get_value("pen_pad", "spot", Vector2(-1.0, -1.0))
 	var s: float = cfg.get_value("pen_pad", "size", pen_pad_size)
 	pad.size = Vector2(s, s)
+	_use_sticks = cfg.get_value("controls", "twin_sticks", _use_sticks)
+	sticks.left_spot = cfg.get_value("sticks", "left", Vector2(-1.0, -1.0))
+	sticks.right_spot = cfg.get_value("sticks", "right", Vector2(-1.0, -1.0))
+	sticks.place_sticks()

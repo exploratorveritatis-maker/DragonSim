@@ -1,257 +1,343 @@
 extends Control
-## Touch Controls
+## Touch Controls (twin sticks)
 ## ---------------------------------------------------------------------------
-## On-screen controls for players who'd rather not use the S Pen. They drive
-## the same PenControls the pen does, so the dragon flies exactly the same:
+## On-screen controls for flying without the S Pen: two thumb sticks. They
+## don't fly the dragon themselves; each frame they write the same "pen state"
+## the S Pen writes (touching, pressure, tilt, slide) into PenControls, so the
+## physics, the wings and Hold steering all work exactly as they do with the
+## pen. Both sticks spring back to center when let go.
 ##
-##   STICK     (left)   = the pen's TILT. Lets go back to center when released.
-##   SLIDE BOX (right)  = the pen's SLIDE (tuck forward, flare back, one-wing
-##                        rolls and pivots to the sides). Lets go back to
-##                        center when released.
-##   THROTTLE  (right)  = the pen's PRESSURE, 0 at the bottom (gliding) to 1 at
-##                        the top. It STAYS where you leave it.
-##   BREATH    (button) = the breath weapon (hold to inhale, release to fire).
+## LEFT STICK  - speed and steering
+##   forward  = throttle: wingbeat effort, from the lazy hold flap (just past
+##              center) up to full (all the way forward).
+##   back     = brakes: both wings flare. The wings keep a hold-height flap
+##              (Brake Pressure) while braking, so braking never climbs; held
+##              until he's stopped, he hangs in place, bouncing with each
+##              wingbeat. (The flight's own hover rules do that part.)
+##   sideways = tilt steering: the pen's sideways tilt (Hold steering turns
+##              him that way, and centered he holds his direction).
 ##
-## The phone's own tilt (from its motion sensor) still turns his head.
-## Every control can be used with a different finger at the same time.
-## (On a PC, the mouse can work one control at a time.)
+## RIGHT STICK - diving, climbing and rolling
+##   forward  = dive (the pen tilted forward). Past "Dive Tuck From", both
+##              wings also tuck in, more the farther forward.
+##   back     = climb (the pen tilted back).
+##   sideways = roll that way, by folding that side's wing (the pen's side
+##              slide). A quick flick does one full roll as a dodge; holding
+##              it keeps rolling. Either way, once the stick is let go he
+##              finishes the roll he's in, so he always comes out upright.
+##
+## ON THE GROUND the left stick runs him the way the pen's slide does
+## (forward = run, back = stop, sideways = turn, back + sideways = the claw
+## turn), and pulling the right stick back is the wingbeat for a takeoff
+## (past the flight's Takeoff Pressure, 0.6 = 60% of the way back, he
+## launches).
+##
+## LAYOUT: left stick bottom-left, right stick bottom-right. In the mobile
+## scene's LAYOUT editor they can be dragged anywhere (see "editing").
 ## ---------------------------------------------------------------------------
 
-## The PenControls these drive. Set by the scene.
+## Sent when a stick is dragged to a new spot in the layout editor.
+signal moved
+
+## The PenControls these drive, and the flight (to measure his rolls).
+## Set by the scene.
 var pen
-## True while the breath button is held. (Read by the scene, which passes it
-## to the breath weapon.)
+var flight
+## (There's no breath button in the twin-stick layout; kept so the scenes
+## that read it still work.)
 var breath_held := false
+## True while the layout is being edited: the sticks can then be dragged to
+## new spots instead of being used.
+var editing := false:
+	set(v):
+		editing = v
+		if _left != null:
+			_left.editing = v
+			_right.editing = v
 
-@export_group("Touch control layout")
-## Size of the stick's circle, in pixels.
-@export_range(80.0, 500.0, 5.0) var stick_size: float = 220.0
-## Size of the slide box, in pixels.
-@export_range(80.0, 500.0, 5.0) var slide_box_size: float = 200.0
-## Height of the throttle slider, in pixels (its width is a third of this).
-@export_range(100.0, 600.0, 5.0) var throttle_height: float = 260.0
-## Size of the breath button, in pixels.
-@export_range(50.0, 300.0, 5.0) var breath_button_size: float = 110.0
-## Space between the controls and the left/right edges of the play area, and
-## from its bottom edge, in pixels.
-@export_range(0.0, 600.0, 5.0) var side_margin: float = 350.0
+@export_group("Twin sticks: layout")
+## Size of each stick's circle (layout pixels, on a screen 648 tall in the
+## mobile scene).
+@export_range(80.0, 500.0, 5.0) var stick_size: float = 200.0
+## Gap between each stick and the screen's side and bottom edges.
+@export_range(0.0, 600.0, 5.0) var side_margin: float = 40.0
 @export_range(0.0, 400.0, 5.0) var bottom_margin: float = 30.0
-## How much of the stick's or box's middle does nothing, as a share of its
-## size (the same idea as the pen's dead zones; those still apply on top).
-@export_range(0.0, 0.5, 0.01) var center_dead_zone: float = 0.0
+## How much of each stick's middle does nothing, as a share of its reach, so
+## a resting thumb doesn't move anything.
+@export_range(0.0, 0.5, 0.01) var center_dead_zone: float = 0.08
 
-var _stick: _Pad
-var _box: _Pad
-var _throttle: _Throttle
-var _button: _Hold
+@export_group("Left stick: throttle, brake, steering")
+## The wingbeat pressure just past the stick's center (the pen's pressure
+## scale: 0.01 = the lazy flap that holds height in a hover, 1 = full). The
+## throttle runs from this at a small push to 1 at full forward.
+@export_range(0.0, 1.0, 0.001) var throttle_min_pressure: float = 0.01
+## The wingbeat pressure while braking (stick back). 0.01 = the hold flap: he
+## doesn't climb while braking, and once stopped he hangs at that height.
+## Lower = he sinks slowly once stopped; higher = he climbs.
+@export_range(0.0, 0.1, 0.001) var brake_pressure: float = 0.01
+
+@export_group("Right stick: dive, climb, roll")
+## How far forward the right stick has to go before the wings start tucking
+## for the dive (0 to 1 of the stick's reach). They tuck fully at full forward.
+## Lower = he tucks into steeper dives sooner.
+@export_range(0.2, 1.0, 0.01) var dive_tuck_from: float = 0.7
+## How far sideways the right stick has to go to start a roll (0 to 1).
+@export_range(0.2, 0.95, 0.05) var roll_from: float = 0.5
+## When a roll is finishing (stick let go), the wing unfolds this many degrees
+## before he's all the way round, because he keeps turning a little after.
+## If he stops short of upright, lower this; if he rolls past, raise it.
+@export_range(0.0, 120.0, 1.0) var roll_finish_early_degrees: float = 30.0
+## Safety: a roll that hasn't finished after this many seconds (stick let go)
+## stops anyway.
+@export_range(0.5, 10.0, 0.1) var roll_give_up_seconds: float = 3.0
+
+var _left: _Stick
+var _right: _Stick
+## Where each stick sits, as a share of the screen (top-left corner of its
+## box). Negative = not moved yet: use its corner.
+var left_spot := Vector2(-1.0, -1.0)
+var right_spot := Vector2(-1.0, -1.0)
+
+# The roll in progress (right stick sideways).
+var _roll_dir := 0              # -1 = rolling left, 1 = right, 0 = not rolling
+var _roll_done := 0.0           # degrees rolled so far in this roll
+var _roll_stick_held := false   # the stick is still past Roll From
+var _roll_target := 0.0         # degrees to reach once the stick is let go
+var _roll_time := 0.0           # seconds since the stick was let go
+var _prev_right := Vector3.ZERO # his right-hand direction last frame (to measure the roll)
 
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_stick = _Pad.new()
-	_stick.is_round = true
-	_stick.title = "TILT"
-	add_child(_stick)
-	_box = _Pad.new()
-	_box.title = "TUCK / FLARE"
-	add_child(_box)
-	_throttle = _Throttle.new()
-	add_child(_throttle)
-	_button = _Hold.new()
-	add_child(_button)
-	_lay_out()
-	resized.connect(_lay_out)
+	_left = _Stick.new()
+	_left.title = "SPEED / STEER"
+	add_child(_left)
+	_right = _Stick.new()
+	_right.title = "DIVE / CLIMB / ROLL"
+	add_child(_right)
+	_left.moved.connect(_remember_spots)
+	_right.moved.connect(_remember_spots)
+	place_sticks()
+	resized.connect(place_sticks)
 
 
-## Places the controls: stick bottom-left, then throttle, slide box and breath
-## button along the bottom-right.
-func _lay_out() -> void:
-	if _stick == null:
+## Puts each stick in its saved spot, or its corner.
+func place_sticks() -> void:
+	if _left == null:
 		return
-	var w := size.x
-	var h := size.y
-	_stick.size = Vector2(stick_size, stick_size)
-	_stick.position = Vector2(side_margin, h - bottom_margin - stick_size)
-	_box.size = Vector2(slide_box_size, slide_box_size)
-	_box.position = Vector2(w - side_margin - slide_box_size, h - bottom_margin - slide_box_size)
-	_throttle.size = Vector2(throttle_height / 3.0, throttle_height)
-	_throttle.position = Vector2(_box.position.x - 20.0 - _throttle.size.x, h - bottom_margin - throttle_height)
-	_button.size = Vector2(breath_button_size, breath_button_size)
-	_button.position = Vector2(_box.position.x + (slide_box_size - breath_button_size) * 0.5, _box.position.y - 20.0 - breath_button_size)
+	var screen := get_viewport_rect().size
+	for s in [_left, _right]:
+		s.size = Vector2(stick_size, stick_size)
+	if left_spot.x < 0.0:
+		_left.position = Vector2(side_margin, screen.y - bottom_margin - stick_size)
+	else:
+		_left.position = left_spot * screen
+	if right_spot.x < 0.0:
+		_right.position = Vector2(screen.x - side_margin - stick_size, screen.y - bottom_margin - stick_size)
+	else:
+		_right.position = right_spot * screen
+	_left.keep_on_screen()
+	_right.keep_on_screen()
 
 
-func _process(_delta: float) -> void:
-	if not visible or pen == null:
+## Back to the corners (the layout editor's Reset).
+func reset_spots() -> void:
+	left_spot = Vector2(-1.0, -1.0)
+	right_spot = Vector2(-1.0, -1.0)
+	place_sticks()
+
+
+func _remember_spots() -> void:
+	var screen := get_viewport_rect().size
+	left_spot = _left.position / screen
+	right_spot = _right.position / screen
+	moved.emit()
+
+
+func _process(delta: float) -> void:
+	if not visible or pen == null or editing:
 		breath_held = false
 		return
-	_lay_out()
-	_stick.dead = center_dead_zone
-	_box.dead = center_dead_zone
-	# The touch controls stand in for a pen held on the screen.
-	pen.pen_touching = true
-	pen.pen_pressure = _throttle.value
-	pen.pen_tilt = _stick.output()
-	pen.pen_slide = _box.output()
-	breath_held = _button.held
+	_left.dead = center_dead_zone
+	_right.dead = center_dead_zone
+	var l: Vector2 = _left.output()
+	var r: Vector2 = _right.output()
+	var tilt := Vector2.ZERO
+	var slide := Vector2.ZERO
+	var pressure := 0.0
+	if pen.on_ground:
+		# On his feet: the left stick runs him (the pen's slide), and pulling
+		# the right stick back beats the wings for a takeoff.
+		_stop_roll()
+		slide = l
+		pressure = maxf(-r.y, 0.0)
+		tilt = Vector2(l.x, 0.0)
+	else:
+		# Left stick: forward = throttle, back = brake (hold-height flap),
+		# sideways = tilt steering.
+		if l.y > 0.0:
+			pressure = lerpf(throttle_min_pressure, 1.0, l.y)
+		elif l.y < 0.0:
+			pressure = brake_pressure
+			slide.y = l.y
+		# Right stick: forward = dive (tucking past Dive Tuck From),
+		# back = climb.
+		tilt = Vector2(l.x, r.y)
+		if r.y > dive_tuck_from and slide.y == 0.0:
+			slide.y = (r.y - dive_tuck_from) / maxf(1.0 - dive_tuck_from, 0.001)
+		# Right stick sideways = roll.
+		slide.x = _roll(r.x, delta)
+	var active: bool = _left.held or _right.held or _roll_dir != 0
+	pen.pen_touching = active
+	pen.pen_pressure = pressure if active else 0.0
+	pen.pen_tilt = tilt
+	pen.pen_slide = slide if active else Vector2.ZERO
+
+
+## The roll: works out which way to fold a wing this frame (-1, 0 or 1).
+## Past Roll From it rolls that way; let go, it keeps going until the roll
+## it's in comes round to upright (a quick flick = one full roll, a dodge).
+func _roll(stick_x: float, delta: float) -> float:
+	_measure_roll()
+	if absf(stick_x) >= roll_from:
+		var dir := 1 if stick_x > 0.0 else -1
+		if dir != _roll_dir:
+			_roll_dir = dir
+			_roll_done = 0.0
+		_roll_stick_held = true
+		_roll_time = 0.0
+	elif _roll_stick_held:
+		# Just let go: finish to the next whole turn (at least one full roll).
+		_roll_stick_held = false
+		_roll_target = ceilf((_roll_done + 1.0) / 360.0) * 360.0
+		_roll_time = 0.0
+	if _roll_dir != 0 and not _roll_stick_held:
+		_roll_time += delta
+		if _roll_done >= _roll_target - roll_finish_early_degrees or _roll_time > roll_give_up_seconds:
+			_roll_dir = 0
+	return float(_roll_dir)
+
+
+## Adds up how far he has rolled (in the roll's direction) since last frame,
+## from how his right-hand side turned around his nose.
+func _measure_roll() -> void:
+	if flight == null:
+		return
+	var fwd: Vector3 = (flight.attitude * flight._fwd_flat).normalized()
+	var right: Vector3 = (flight.attitude * flight._fwd_flat.cross(Vector3.UP)).normalized()
+	if _roll_dir != 0 and _prev_right != Vector3.ZERO:
+		# Turning about his nose so his right side goes down = rolling right (+).
+		_roll_done += rad_to_deg(_prev_right.signed_angle_to(right, fwd)) * float(_roll_dir)
+	_prev_right = right
+
+
+func _stop_roll() -> void:
+	_roll_dir = 0
+	_roll_stick_held = false
+	_roll_done = 0.0
 
 
 # ---------------------------------------------------------------------------
-# The widgets. Each one follows its own finger (touch index), so several can
-# be used at once; with a mouse, whichever one was clicked.
+# A thumb stick: follows its own finger (or the mouse on a PC), springs back
+# to center when let go. In the layout editor it's dragged instead.
 # ---------------------------------------------------------------------------
-
-## Finds which finger (or the mouse, as -2) an event belongs to, and where:
-## [finger, position, is the finger down, is this a press/release event].
-class _Ptr:
-	static func read(event: InputEvent) -> Array:
-		if event is InputEventScreenTouch:
-			return [event.index, event.position, event.pressed, true]
-		if event is InputEventScreenDrag:
-			return [event.index, event.position, true, false]
-		# Phones also send pretend mouse events for the first finger; ignore those.
-		if DisplayServer.is_touchscreen_available():
-			return []
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			return [-2, event.position, event.pressed, true]
-		if event is InputEventMouseMotion:
-			return [-2, event.position, true, false]
-		return []
-
-
-## A stick (round) or slide box (square) that springs back to center.
-class _Pad extends Control:
-	var is_round := false
+class _Stick extends Control:
+	signal moved
 	var title := ""
 	var dead := 0.0
-	var value := Vector2.ZERO   # -1..1; y + = up / forward
+	var value := Vector2.ZERO   # -1..1; y + = forward (up the screen)
+	var held := false
+	var editing := false:
+		set(v):
+			editing = v
+			_finger = -99
+			held = false
+			value = Vector2.ZERO
+			queue_redraw()
 	var _finger := -99
+	var _drag_from := Vector2.ZERO
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+	## The stick's value with the middle dead zone taken out (still -1..1).
 	func output() -> Vector2:
-		if value.length() <= dead:
+		var m := value.length()
+		if m <= dead:
 			return Vector2.ZERO
-		return value
+		return value / m * ((m - dead) / maxf(1.0 - dead, 0.001))
 
 	func _input(event: InputEvent) -> void:
-		var p: Array = _Ptr.read(event)
+		var p := _read(event)
 		if p.is_empty():
 			return
 		var idx: int = p[0]
 		var pos: Vector2 = p[1]
 		var down: bool = p[2]
-		var is_press_event: bool = p[3]
+		var is_press: bool = p[3]
 		if _finger == -99:
-			if is_press_event and down and get_global_rect().has_point(pos):
+			if is_press and down and get_global_rect().has_point(pos):
 				_finger = idx
-				_set_from(pos)
+				_drag_from = pos
+				if not editing:
+					held = true
+					_set_from(pos)
 		elif idx == _finger:
-			if is_press_event and not down:
+			if is_press and not down:
 				_finger = -99
+				held = false
 				value = Vector2.ZERO   # let go: back to center
+				queue_redraw()
+			elif editing:
+				position += pos - _drag_from
+				_drag_from = pos
+				keep_on_screen()
+				moved.emit()
 				queue_redraw()
 			else:
 				_set_from(pos)
+
+	## Which finger (or the mouse, as -2) an event belongs to, and where:
+	## [finger, position, is it down, is this a press/release event].
+	func _read(event: InputEvent) -> Array:
+		if event is InputEventScreenTouch:
+			return [event.index, event.position, event.pressed, true]
+		if event is InputEventScreenDrag:
+			return [event.index, event.position, true, false]
+		# Phones also send pretend mouse copies of finger touches; skip them.
+		if DisplayServer.is_touchscreen_available():
+			return []
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			return [-2, event.position, event.pressed, true]
+		if event is InputEventMouseMotion and _finger == -2:
+			return [-2, event.position, true, false]
+		return []
 
 	func _set_from(pos: Vector2) -> void:
 		var r := get_global_rect()
 		var v := (pos - r.get_center()) / (r.size * 0.5)
 		v.y = -v.y
-		if is_round and v.length() > 1.0:
+		if v.length() > 1.0:
 			v = v.normalized()
-		value = Vector2(clampf(v.x, -1.0, 1.0), clampf(v.y, -1.0, 1.0))
+		value = v
 		queue_redraw()
+
+	func keep_on_screen() -> void:
+		var screen := get_viewport_rect().size
+		position.x = clampf(position.x, 0.0, maxf(screen.x - size.x, 0.0))
+		position.y = clampf(position.y, 0.0, maxf(screen.y - size.y, 0.0))
 
 	func _draw() -> void:
 		var c := size * 0.5
 		var font := get_theme_default_font()
-		if is_round:
-			draw_circle(c, size.x * 0.5, Color(0.1, 0.1, 0.12, 0.55))
-			draw_arc(c, size.x * 0.5, 0.0, TAU, 48, Color(1, 1, 1, 0.5), 2.0)
-		else:
-			draw_rect(Rect2(Vector2.ZERO, size), Color(0.1, 0.1, 0.12, 0.55))
-			draw_rect(Rect2(Vector2.ZERO, size), Color(1, 1, 1, 0.5), false, 2.0)
-		draw_line(Vector2(c.x, 0), Vector2(c.x, size.y), Color(1, 1, 1, 0.25))
-		draw_line(Vector2(0, c.y), Vector2(size.x, c.y), Color(1, 1, 1, 0.25))
+		var edge := Color(1.0, 0.85, 0.2, 0.95) if editing else Color(1, 1, 1, 0.5)
+		draw_circle(c, size.x * 0.5, Color(0.1, 0.1, 0.12, 0.45))
+		draw_arc(c, size.x * 0.5, 0.0, TAU, 48, edge, 4.0 if editing else 2.0)
+		draw_arc(c, size.x * 0.5 * dead, 0.0, TAU, 24, Color(1, 1, 1, 0.2), 1.0)
+		if editing:
+			draw_string(font, Vector2(0, c.y), "Drag to move", HORIZONTAL_ALIGNMENT_CENTER, size.x, 18, edge)
+			return
 		var knob := c + Vector2(value.x, -value.y) * size * 0.5
-		draw_circle(knob, size.x * 0.14, Color(1.0, 0.55, 0.2, 0.9))
-		draw_string(font, Vector2(4, 16), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, 0.8))
-
-
-## The throttle: a vertical slider that stays where it's left.
-class _Throttle extends Control:
-	var value := 0.0   # 0 (bottom, gliding) to 1 (top, full)
-	var _finger := -99
-
-	func _ready() -> void:
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	func _input(event: InputEvent) -> void:
-		var p: Array = _Ptr.read(event)
-		if p.is_empty():
-			return
-		var idx: int = p[0]
-		var pos: Vector2 = p[1]
-		var down: bool = p[2]
-		var is_press_event: bool = p[3]
-		if _finger == -99:
-			if is_press_event and down and get_global_rect().has_point(pos):
-				_finger = idx
-				_set_from(pos)
-		elif idx == _finger:
-			if is_press_event and not down:
-				_finger = -99   # let go: it stays where it is
-			else:
-				_set_from(pos)
-
-	func _set_from(pos: Vector2) -> void:
-		var r := get_global_rect()
-		value = clampf(1.0 - (pos.y - r.position.y) / r.size.y, 0.0, 1.0)
-		queue_redraw()
-
-	func _draw() -> void:
-		var font := get_theme_default_font()
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.1, 0.1, 0.12, 0.55))
-		draw_rect(Rect2(Vector2.ZERO, size), Color(1, 1, 1, 0.5), false, 2.0)
-		var fill_h := size.y * value
-		draw_rect(Rect2(0, size.y - fill_h, size.x, fill_h), Color(1.0, 0.55, 0.2, 0.5))
-		draw_line(Vector2(0, size.y - fill_h), Vector2(size.x, size.y - fill_h), Color(1.0, 0.7, 0.3), 3.0)
-		draw_string(font, Vector2(2, 14), "THRUST", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.8))
-		draw_string(font, Vector2(2, size.y - 4), "%.2f" % value, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.8))
-
-
-## The breath button: held while a finger is on it.
-class _Hold extends Control:
-	var held := false
-	var _finger := -99
-
-	func _ready() -> void:
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	func _input(event: InputEvent) -> void:
-		var p: Array = _Ptr.read(event)
-		if p.is_empty():
-			return
-		var idx: int = p[0]
-		var pos: Vector2 = p[1]
-		var down: bool = p[2]
-		var is_press_event: bool = p[3]
-		if not is_press_event:
-			return
-		if down and _finger == -99 and get_global_rect().has_point(pos):
-			_finger = idx
-			held = true
-			queue_redraw()
-		elif not down and idx == _finger:
-			_finger = -99
-			held = false
-			queue_redraw()
-
-	func _draw() -> void:
-		var c := size * 0.5
-		var font := get_theme_default_font()
-		draw_circle(c, size.x * 0.5, Color(0.8, 0.25, 0.1, 0.85 if held else 0.5))
-		draw_arc(c, size.x * 0.5, 0.0, TAU, 40, Color(1, 1, 1, 0.6), 2.0)
-		draw_string(font, Vector2(0, c.y + 5), "BREATH", HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, Color(1, 1, 1, 0.95))
+		draw_circle(knob, size.x * 0.16, Color(1.0, 0.55, 0.2, 0.9 if held else 0.5))
+		draw_string(font, Vector2(0, -6), title, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, Color(1, 1, 1, 0.8))

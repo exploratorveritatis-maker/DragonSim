@@ -100,7 +100,7 @@ func _process(_delta: float) -> void:
 		tilt_field.center_dead_zone = pen.tilt_center_dead_zone
 	# Breath button. With the S Pen, the side button can only be read while
 	# the tip is off the screen (hovering), so breath only works then. With
-	# the touch controls, the on-screen BREATH button works any time.
+	# the twin-stick touch controls, Space (or the Breathe button) still works.
 	_keyboard_pen(_delta)
 	breath.carrier_velocity = flight.velocity * 0.3048 if flight.flying else Vector3.ZERO
 	var breath_pressed := Input.is_key_pressed(KEY_SPACE) or _ui_breath_down
@@ -429,12 +429,13 @@ func _build_ui() -> void:
 	# Touch controls (hidden unless chosen below).
 	touch = TouchControlsScript.new()
 	touch.pen = pen
+	touch.flight = flight
 	touch.visible = false
 	layer.add_child(touch)
 	_header(left, "Controls")
 	var scheme := OptionButton.new()
 	scheme.add_item("Controls: S Pen (fields below)")
-	scheme.add_item("Controls: touch (on-screen stick, box, throttle, button)")
+	scheme.add_item("Controls: twin sticks (left = speed & steer, right = dive, climb & roll)")
 	scheme.item_selected.connect(func(i):
 		use_touch = i == 1
 		touch.visible = use_touch
