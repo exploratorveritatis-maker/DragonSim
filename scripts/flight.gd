@@ -191,7 +191,13 @@ var flying := true
 ## How hard full pen tilt left/right rolls him, at gliding speed.
 @export_range(0.0, 30.0, 0.1) var roll_power: float = 7.0
 ## How hard folding one wing fully (full side slide) rolls him, at gliding speed.
-@export_range(0.0, 30.0, 0.1) var fold_roll_power: float = 12.0
+## This sets how quick a barrel roll is, for the pen and the touch sticks
+## alike. Measured at about 49 mph with the touch sticks' roll: 12 = about 3 s
+## all the way round; 24 = 1.9 s; 36 = 1.45 s; 44 = 1.25 s (the Red Wyvern's is
+## about 1.1 s); 52 = 1.1 s, but he swings 15 degrees past upright before
+## settling. Higher = quicker rolls, and a half-folded wing rolls him harder
+## too.
+@export_range(0.0, 60.0, 0.1) var fold_roll_power: float = 44.0
 ## How hard flaring one wing more than the other yaws him round.
 @export_range(0.0, 20.0, 0.1) var flare_spin_power: float = 8.0
 ## How hard his tail, swung to one side like a rudder, yaws him round, at

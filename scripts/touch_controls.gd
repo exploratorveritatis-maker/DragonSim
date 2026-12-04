@@ -94,10 +94,26 @@ var editing := false:
 ## Both sticks must come back inside this before another barrel roll can
 ## start (0.4 in the Red Wyvern).
 @export_range(0.1, 0.9, 0.05) var barrel_roll_rearm: float = 0.4
-## The wing unfolds this many degrees before he's all the way round, because
-## he keeps turning a little after. Stops short of upright: lower it; rolls
-## past: raise it.
-@export_range(0.0, 120.0, 1.0) var roll_finish_early_degrees: float = 30.0
+## He keeps turning for a moment after the wing unfolds, so the wing unfolds
+## early: when he's this many seconds of turning (at the speed he's rolling
+## right then) from being all the way round. Because it's measured in time, a
+## faster roll unfolds further from the end, so he comes out upright at any
+## Fold Roll Power. Comes out still leaning the way he rolled (stops short):
+## lower it; comes out leaning the other way (rolls past): raise it.
+@export_range(0.0, 0.6, 0.01) var roll_coast_seconds: float = 0.2
+## After a roll he levels his wings himself, like the pen being lifted but
+## quicker: banking back against whatever lean he comes out with, for up to
+## Level Out Seconds or until he's within 3 degrees of upright. Moving the
+## left stick sideways takes over straight away. 0 = no levelling out.
+@export_range(0.0, 3.0, 0.1) var level_out_seconds: float = 1.5
+## How far off upright he must be for full opposite bank while levelling out
+## (degrees). Lower = snaps upright harder (and can wobble past); higher =
+## eases upright more gently.
+@export_range(5.0, 90.0, 1.0) var level_out_full_bank_degrees: float = 25.0
+## While levelling out, how far ahead (seconds) he judges where his lean is
+## heading, so he eases off before he gets upright instead of swinging past.
+## Wobbles past upright: raise it; levels out sluggishly: lower it.
+@export_range(0.0, 0.5, 0.01) var level_out_lookahead: float = 0.15
 ## Safety: a roll that hasn't finished after this many seconds stops anyway.
 @export_range(0.5, 10.0, 0.1) var roll_give_up_seconds: float = 4.0
 
@@ -118,6 +134,9 @@ var _roll_done := 0.0           # degrees rolled so far
 var _roll_time := 0.0           # seconds since it started
 var _roll_armed := true         # sticks have come back since the last one
 var _prev_right := Vector3.ZERO # his right-hand direction last frame (to measure the roll)
+var _roll_rate := 0.0           # how fast he's rolling, in the roll's direction (degrees per second)
+var _level_left := 0.0          # seconds of levelling out left after a roll
+var _prev_lean := 0.0           # his lean last frame (to see where it's heading)
 
 
 func _ready() -> void:
@@ -227,6 +246,7 @@ func _process(delta: float) -> void:
 		# On his feet: the right stick runs and turns him (the pen's slide),
 		# and pulling the left stick up beats the wings to take off.
 		_roll_dir = 0
+		_level_left = 0.0
 		slide = r
 		pressure = maxf(nose_up, 0.0)
 		tilt = Vector2(0.0, -nose_up)
@@ -252,7 +272,9 @@ func _process(delta: float) -> void:
 		if roll_side != 0:
 			slide = Vector2(float(roll_side), 0.0)
 			tilt.x = float(roll_side)
-	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0
+		elif _level_left > 0.0:
+			tilt.x = _level_out(l.x, delta)
+	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0
 	pen.pen_touching = active
 	pen.pen_pressure = pressure if active else 0.0
 	pen.pen_tilt = tilt
@@ -274,9 +296,32 @@ func _barrel_roll(lx: float, rx: float, delta: float) -> int:
 		_roll_armed = true
 	if _roll_dir != 0:
 		_roll_time += delta
-		if _roll_done >= 360.0 - roll_finish_early_degrees or _roll_time > roll_give_up_seconds:
+		# Unfold once the turning he'll keep after letting go (his roll speed
+		# times Roll Coast Seconds) would carry him the rest of the way round.
+		var coast := maxf(_roll_rate, 0.0) * roll_coast_seconds
+		if _roll_done + coast >= 360.0 or _roll_time > roll_give_up_seconds:
 			_roll_dir = 0
+			_level_left = level_out_seconds
+			_prev_lean = flight.lean_deg if flight != null else 0.0
 	return _roll_dir
+
+
+## Levelling out after a roll: banks him back against his lean (judged a
+## moment ahead, so he doesn't swing past upright). Returns the bank to use
+## (-1 to 1, + = bank right). Ends early when he's upright and steady, or the
+## moment the left stick is moved sideways (it's yours again).
+func _level_out(lx: float, delta: float) -> float:
+	if flight == null or absf(lx) > 0.2:
+		_level_left = 0.0
+		return lx
+	var lean: float = flight.lean_deg
+	var heading := wrapf(lean - _prev_lean, -180.0, 180.0) / maxf(delta, 0.001)
+	_prev_lean = lean
+	_level_left -= delta
+	var ahead := lean + heading * level_out_lookahead
+	if absf(lean) < 3.0 and absf(heading) < 20.0:
+		_level_left = 0.0
+	return clampf(-ahead / level_out_full_bank_degrees, -1.0, 1.0)
 
 
 ## Adds up how far he has rolled (in the roll's direction) since last frame,
@@ -288,7 +333,13 @@ func _measure_roll() -> void:
 	var right: Vector3 = (flight.attitude * flight._fwd_flat.cross(Vector3.UP)).normalized()
 	if _roll_dir != 0 and _prev_right != Vector3.ZERO:
 		# Turning about his nose so his right side goes down = rolling right (+).
-		_roll_done += rad_to_deg(_prev_right.signed_angle_to(right, fwd)) * float(_roll_dir)
+		var step := rad_to_deg(_prev_right.signed_angle_to(right, fwd)) * float(_roll_dir)
+		_roll_done += step
+		var dt := get_process_delta_time()
+		if dt > 0.0:
+			_roll_rate = step / dt
+	else:
+		_roll_rate = 0.0
 	_prev_right = right
 
 
