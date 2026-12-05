@@ -51,7 +51,7 @@ func _ready() -> void:
 		var t := 0.0
 		var g_lo := 99.0
 		var g_hi := -99.0
-		var trace := "   belly G:"
+		var trace := "   felt G:"
 		var mark := 0.0
 		var started := false
 		while t < 6.0:
@@ -62,10 +62,10 @@ func _ready() -> void:
 			t += minf(get_process_delta_time(), 0.05)
 			if fl.corkscrew_side != 0:
 				started = true
-				g_lo = minf(g_lo, fl.belly_g)
-				g_hi = maxf(g_hi, fl.belly_g)
+				g_lo = minf(g_lo, fl.felt_g)
+				g_hi = maxf(g_hi, fl.felt_g)
 				if fl.corkscrew_time >= mark:
-					trace += " %.1fs %.1f" % [fl.corkscrew_time, fl.belly_g]
+					trace += " %.1fs %.1f" % [fl.corkscrew_time, fl.felt_g]
 					mark += 0.1
 			elif started:
 				break
@@ -85,7 +85,7 @@ func _ready() -> void:
 			if ta >= ma:
 				after += " %.1fs lean %+.0f roll %+.0f/s pitch %+.0f %s" % [ta, fl.lean_deg, rad_to_deg(fl.spin.z), fl.pitch_deg, "L" if sticks._level_left > 0.0 else ("T" if game.pen.pen_touching else "-")]
 				ma += 0.2
-		lines.append("CORKSCREW %s%s%s: rolled %.0f deg in %.2f s, came out leaning %+.0f; path turned %+.0f deg by then (%+.0f deg 1 s later, lean %+.0f); belly G %.1f to %.1f; height %+.0f ft; speed %.0f -> %.0f mph" % ["RIGHT" if side > 0 else "LEFT", " + tail held" if tail else "", (" after banking %.1f s" % pre) if pre > 0.0 else "", rolled, cork_s, lean_end, turn_end, _turned(b), fl.lean_deg, g_lo, g_hi, h_end, b.speed, v_end])
+		lines.append("CORKSCREW %s%s%s: rolled %.0f deg in %.2f s, came out leaning %+.0f; path turned %+.0f deg by then (%+.0f deg 1 s later, lean %+.0f); felt G %.1f to %.1f; height %+.0f ft; speed %.0f -> %.0f mph" % ["RIGHT" if side > 0 else "LEFT", " + tail held" if tail else "", (" after banking %.1f s" % pre) if pre > 0.0 else "", rolled, cork_s, lean_end, turn_end, _turned(b), fl.lean_deg, g_lo, g_hi, h_end, b.speed, v_end])
 		lines.append(trace)
 		lines.append(after)
 	var f := FileAccess.open("res://tests/roll_report.txt", FileAccess.WRITE)

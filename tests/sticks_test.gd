@@ -159,7 +159,7 @@ func _wait(seconds: float) -> void:
 	var t := 0.0
 	while t < seconds:
 		await get_tree().process_frame
-		t += get_process_delta_time()
+		t += minf(get_process_delta_time(), 0.05)
 
 
 func _mph() -> float:

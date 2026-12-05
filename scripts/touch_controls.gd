@@ -99,13 +99,13 @@ var editing := false:
 ## Both sticks must come back inside this before another corkscrew can
 ## start (0.4 in the Red Wyvern).
 @export_range(0.1, 0.9, 0.05) var barrel_roll_rearm: float = 0.4
-## How far his wings tuck while he corkscrews (0 = open, 1 = fully tucked).
-## Tucked wings spin quicker and drag less, but can't pull as hard, so too
-## much tuck makes a wider, weaker spiral at low speed.
-@export_range(0.0, 1.0, 0.05) var corkscrew_tuck: float = 0.3
-## How far his outside wing reaches out (and his inside wing folds) while he
-## corkscrews: the look of the outside wing's push (0 to 1).
-@export_range(0.0, 1.0, 0.05) var corkscrew_reach: float = 0.4
+## How far his wings tuck while he spins through the corkscrew, after the
+## stroke (0 = open, 1 = fully tucked). Fully tucked, his body is a dart
+## that can push into the turn whichever way up he is, with little drag.
+## Less tuck = a stronger arching push but more drag. (Keep it near 1: the
+## dart push assumes his wings are mostly tucked; open wings could really
+## only push through his belly.)
+@export_range(0.0, 1.0, 0.05) var corkscrew_tuck: float = 1.0
 ## After a corkscrew he levels his wings himself, like the pen being lifted but
 ## quicker: banking back against whatever lean he comes out with, for up to
 ## Level Out Seconds or until he's within 3 degrees of upright. Moving the
@@ -271,9 +271,16 @@ func _process(delta: float) -> void:
 		# forward and to the side); Flight flies the spiral itself.
 		var roll_side := _corkscrew(l.x, r.x)
 		if roll_side != 0:
-			# (Catching the spin at the end, his wings open back out even.)
-			if not flight.corkscrew_catching:
-				slide = Vector2(float(roll_side) * corkscrew_reach, corkscrew_tuck)
+			# His wings (the pen's slide): for the stroke, the outside wing
+			# reaches out and the inside wing folds (slide to the side); then
+			# both tuck (slide forward); catching the spin at the end, they
+			# open back out even.
+			if flight.corkscrew_catching:
+				slide = Vector2.ZERO
+			elif flight.corkscrew_stroke_due:
+				slide = Vector2(float(roll_side), 0.0)
+			else:
+				slide = Vector2(0.0, corkscrew_tuck)
 			tilt = Vector2.ZERO
 		elif _level_left > 0.0:
 			tilt.x = _level_out(l.x, delta)
