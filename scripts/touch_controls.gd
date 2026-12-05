@@ -17,12 +17,14 @@ extends Control
 ##                            tilt). "Invert Pitch" swaps it.
 ##               sideways   = bank and turn that way (the pen's sideways tilt;
 ##                            Hold steering - centered, he holds his course).
-##   RIGHT stick up         = throttle: wingbeat effort, from the lazy hold
-##                            flap (just past center) to full (all the way up).
-##               down       = brake: both wings flare. The wingbeat stays at
-##                            the hold flap (Brake Pressure), so braking
-##                            doesn't climb, and held until he's stopped he
-##                            hangs at that height, bobbing with each beat.
+##   RIGHT stick up         = accelerator: speeds him up, quicker the
+##                            further you push. Let go and he keeps the speed
+##                            he's at, flapping just hard enough to hold it.
+##               down       = brake: both wings flare and he slows. Let go and
+##                            he keeps the speed he's slowed to. Braked to a
+##                            stop he hovers in place; holding the brake there
+##                            drops him, and letting go catches him (see
+##                            Hover).
 ##               sideways   = a gentle yaw that way: his tail swings like a
 ##                            rudder (Tail Rudder Power in flight.gd), costing
 ##                            almost no speed.
@@ -30,10 +32,16 @@ extends Control
 ##                            yawing also flares that side's wing, and its drag
 ##                            swings him round faster while he slows.
 ##   The brake doesn't lift his nose: it stays where the left stick puts it.
+##   Let go of everything and he keeps his speed, his nose angle and his
+##               course, wings level.
 ##   BOTH sticks hard the same way sideways (left = roll, right = yaw) = a
-##               BARREL ROLL: one full roll that way. Let both come back
-##               toward center before the next one.
-##   BREATH button = hold to inhale, let go to breathe (quick tap = fireball).
+##               CORKSCREW that way (see Flight's Corkscrew group). Let both
+##               come back toward center before the next one.
+##   BREATH button (above the right stick) = tap for a fireball; hold to
+##               breathe flame for as long as you hold it (up to his lungs'
+##               worth). Works whatever he's doing.
+##   GLIDE button (above the left stick) = hold to stop flapping and glide.
+##               Otherwise he always flaps - faster the faster he flies.
 ##
 ## ON THE GROUND
 ##   RIGHT stick up = run, down = stop, sideways = turn (the pen's slide on
@@ -42,7 +50,7 @@ extends Control
 ##               Takeoff Pressure - 0.6 = 60% of the way up - he launches).
 ## ---------------------------------------------------------------------------
 
-## Sent when the breath button is dragged in the layout editor.
+## Sent when the breath or glide button is dragged in the layout editor.
 signal moved
 
 ## The PenControls these drive, and the flight (to measure his rolls).
@@ -51,6 +59,8 @@ var pen
 var flight
 ## True while the breath button is held (the scene passes it to the breath).
 var breath_held := false
+## True while the glide button is held: he stops flapping and glides.
+var glide_held := false
 ## Controls on the screen that the sticks must leave alone (e.g. the LAYOUT
 ## button): a thumb landing on one of these doesn't start a stick.
 var keep_clear: Array = []
@@ -62,6 +72,8 @@ var editing := false:
 		_right.let_go()
 		if _breath != null:
 			_breath.editing = v
+		if _glide != null:
+			_glide.editing = v
 		queue_redraw()
 
 @export_group("Floating sticks")
@@ -127,7 +139,7 @@ var editing := false:
 ##     (falling, slowed only by the air on his half-folded wings);
 ##   - letting go of the brake while dropping: hard flapping stops the drop
 ##     (harder the faster he's falling), then he holds his place again.
-## Pushing the right stick up (throttle) flies him off again.
+## Pushing the right stick up (the accelerator) flies him off again.
 @export_range(0.2, 10.0, 0.1) var hover_stop_mph: float = 1.0
 ## Moving faster than this across the ground (mph) - tipped forward with the
 ## left stick, say - he's flying again rather than hovering.
@@ -197,8 +209,21 @@ var editing := false:
 ## Wobbles past upright: raise it; levels out sluggishly: lower it.
 @export_range(0.0, 0.5, 0.01) var level_out_lookahead: float = 0.15
 
-@export_group("Breath button")
-## Size of the breath button (layout pixels).
+@export_group("Wingbeat speed")
+## Flying fast, his wings beat faster to match his speed, instead of gliding
+## along. (How hard each beat pushes still comes from the accelerator and the
+## kept speed - at speed he beats fast but light, the way a bird does - so
+## this changes how he looks, not how fast he goes.) Below this speed (mph)
+## his beat is just what the accelerator asks for.
+@export_range(0.0, 150.0, 1.0) var beat_rate_from_mph: float = 40.0
+## At this speed (mph) and faster, his wings beat at their fastest.
+@export_range(10.0, 200.0, 1.0) var beat_rate_full_mph: float = 100.0
+## His beat at Beat Rate From Mph (the pen's pressure scale). 0.4 and up, his
+## beats come without pauses between them.
+@export_range(0.01, 1.0, 0.01) var beat_rate_min_pressure: float = 0.4
+
+@export_group("Breath and glide buttons")
+## Size of the breath and glide buttons (layout pixels).
 @export_range(40.0, 250.0, 2.0) var breath_button_size: float = 110.0
 
 # The accelerator: the speed he's keeping (mph), and the steady wingbeat
@@ -210,6 +235,10 @@ var _mph_avg := -1.0            # his speed, averaged over about a second (mph)
 var _left := _Stick.new()
 var _right := _Stick.new()
 var _breath: _BreathButton
+var _glide: _BreathButton
+## Where the glide button sits, as a share of the screen (top-left corner).
+## Negative = not moved yet: the default spot, above the left thumb.
+var glide_spot := Vector2(-1.0, -1.0)
 ## Where the breath button sits, as a share of the screen (top-left corner).
 ## Negative = not moved yet: the default spot, above the right thumb.
 var breath_spot := Vector2(-1.0, -1.0)
@@ -237,13 +266,21 @@ func _ready() -> void:
 	_breath.moved.connect(func():
 		breath_spot = _breath.position / get_viewport_rect().size
 		moved.emit())
+	_glide = _BreathButton.new()
+	_glide.label = "Glide"
+	_glide.lit = Color(0.45, 0.75, 1.0, 0.85)
+	add_child(_glide)
+	_glide.moved.connect(func():
+		glide_spot = _glide.position / get_viewport_rect().size
+		moved.emit())
 	place_controls()
 	resized.connect(place_controls)
 
 
-## Puts the breath button in its saved spot, or above the right thumb.
+## Puts the breath button in its saved spot, or above the right thumb; and
+## the glide button in its saved spot, or above the left thumb.
 func place_controls() -> void:
-	if _breath == null:
+	if _breath == null or _glide == null:
 		return
 	var screen := get_viewport_rect().size
 	_breath.size = Vector2(breath_button_size, breath_button_size)
@@ -252,11 +289,18 @@ func place_controls() -> void:
 	else:
 		_breath.position = breath_spot * screen
 	_breath.keep_on_screen()
+	_glide.size = Vector2(breath_button_size, breath_button_size)
+	if glide_spot.x < 0.0:
+		_glide.position = Vector2(46.0, screen.y - breath_button_size - 230.0)
+	else:
+		_glide.position = glide_spot * screen
+	_glide.keep_on_screen()
 
 
 ## Back to the default spot (the layout editor's Reset).
 func reset_spots() -> void:
 	breath_spot = Vector2(-1.0, -1.0)
+	glide_spot = Vector2(-1.0, -1.0)
 	place_controls()
 
 
@@ -273,7 +317,7 @@ func _input(event: InputEvent) -> void:
 	if is_press and down:
 		# A thumb landing: start the stick for that half of the screen, unless
 		# it landed on a button.
-		if _breath.get_global_rect().has_point(pos) or _on_kept_clear(pos):
+		if _breath.get_global_rect().has_point(pos) or _glide.get_global_rect().has_point(pos) or _on_kept_clear(pos):
 			return
 		var s := _left if pos.x < get_viewport_rect().size.x * 0.5 else _right
 		if s.finger == -99:
@@ -327,11 +371,15 @@ func _process(delta: float) -> void:
 		pen.tail_turns_level = false
 	if not visible or pen == null or editing:
 		breath_held = false
+		glide_held = false
+		pen.beat_rate_pressure = -1.0
 		return
 	pen.brake_keeps_nose = true
 	# Let go of the sticks, he levels his wings but keeps his nose angle.
 	pen.keep_pitch_when_lifted = true
 	breath_held = _breath.held
+	glide_held = _glide.held
+	var beat_rate := -1.0
 	var l := _left.output(center_dead_zone)
 	var r := _right.output(center_dead_zone)
 	var nose_up := l.y * (-1.0 if invert_pitch else 1.0)
@@ -359,6 +407,17 @@ func _process(delta: float) -> void:
 		# Right stick up = accelerator, down = brake; centered = keep speed.
 		var brake := maxf(-r.y, 0.0)
 		pressure = _accelerator(r.y, delta)
+		# The glide button: no flapping at all while it's held (his kept speed
+		# follows him, so letting go keeps the speed he's glided to).
+		if glide_held and _roll_dir == 0:
+			pressure = 0.0
+			_cruise_mph = flight.velocity.length() / 1.46667 if flight != null else _cruise_mph
+		elif flight != null:
+			# Flying fast, his wings beat faster to match (see Wingbeat speed).
+			var mph: float = flight.velocity.length() / 1.46667
+			if mph > beat_rate_from_mph:
+				var f := clampf((mph - beat_rate_from_mph) / maxf(beat_rate_full_mph - beat_rate_from_mph, 1.0), 0.0, 1.0)
+				beat_rate = lerpf(beat_rate_min_pressure, 1.0, f)
 		if brake > 0.0:
 			pressure = brake_pressure
 		# The hover: braked to a stop, he hovers until you throttle. Holding
@@ -403,6 +462,9 @@ func _process(delta: float) -> void:
 	pen.tail_yaw = yaw
 	pen.hover_hold = _hovering and not pen.on_ground
 	pen.hover_drop = _hovering and _hover_sinking and not pen.on_ground
+	# (Only while flying: braking, hovering and on the ground, his beat is
+	# just the pressure.)
+	pen.beat_rate_pressure = beat_rate if (not pen.on_ground and not _hovering and r.y >= 0.0) else -1.0
 	# During a roll (and levelling out after it), the tail turns him around
 	# the horizon, so holding it over makes a turning barrel roll.
 	pen.tail_turns_level = _roll_dir != 0 or _level_left > 0.0
@@ -436,18 +498,15 @@ func _accelerator(push: float, delta: float) -> float:
 		return lerpf(accelerate_min_pressure, 1.0, push)
 	# Beat just hard enough to hold the speed being kept: level flight's
 	# effort for that speed, plus extra for how far off he is, plus a slow
-	# adjustment while he's close to it. (Faster than it in a dive, he simply
-	# glides - this never brakes.)
+	# adjustment while he's close to it. (Faster than it in a dive, he beats
+	# as lightly as he can - this never brakes.)
 	var off: float = _cruise_mph - mph
 	if absf(off) < cruise_settle_within_mph:
 		_cruise_trim = clampf(_cruise_trim + off * cruise_settle * delta, -0.3, 0.5)
 	var effort: float = clampf(flight.level_effort_for(_cruise_mph) + _cruise_trim + off * cruise_gain - flight.speed_change_mph_s * cruise_damping, 0.0, 1.0)
 	var start: float = flight.rig.flap_start_pressure
-	# Only well over the kept speed does he stop flapping and glide; otherwise
-	# he keeps at least his lazy flap going, so his wings don't keep stopping
-	# and starting (they take a moment to get going again).
-	if off < -3.0 and effort <= 0.0:
-		return 0.0
+	# He never stops flapping by himself (that's the glide button): faster
+	# than the kept speed - in a dive, say - he keeps his lightest beat going.
 	return start + (1.0 - start) * effort
 
 
@@ -612,6 +671,9 @@ class _Stick:
 # ---------------------------------------------------------------------------
 class _BreathButton extends Control:
 	signal moved
+	## The word on the button, and its colour while held.
+	var label := "Breath"
+	var lit := Color(1.0, 0.48, 0.27, 0.85)
 	var held := false
 	var editing := false:
 		set(v):
@@ -670,6 +732,8 @@ class _BreathButton extends Control:
 		var c := size * 0.5
 		var font := get_theme_default_font()
 		var edge := Color(1.0, 0.85, 0.2, 0.95) if editing else Color(1.0, 0.48, 0.27, 0.9)
-		draw_circle(c, size.x * 0.5, Color(1.0, 0.48, 0.27, 0.85) if held else Color(0.12, 0.05, 0.06, 0.5))
+		if not editing:
+			edge = Color(lit.r, lit.g, lit.b, 0.9)
+		draw_circle(c, size.x * 0.5, lit if held else Color(0.12, 0.05, 0.06, 0.5))
 		draw_arc(c, size.x * 0.5, 0.0, TAU, 40, edge, 4.0 if editing else 2.0)
-		draw_string(font, Vector2(0, c.y + 7), "Drag" if editing else "Breath", HORIZONTAL_ALIGNMENT_CENTER, size.x, 20, Color(1, 0.92, 0.87))
+		draw_string(font, Vector2(0, c.y + 7), "Drag" if editing else label, HORIZONTAL_ALIGNMENT_CENTER, size.x, 20, Color(1, 0.92, 0.87))

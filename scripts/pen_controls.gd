@@ -79,6 +79,12 @@ var hover_hold := false
 ## stop): he stops flapping altogether and falls, instead of his wings
 ## beating to slow him. The pen doesn't use it.
 var hover_drop := false
+## Set by the touch sticks: how fast his wings beat, as a pressure on the
+## pen's scale (-1 = just from the pressure, as with the pen). Flying fast,
+## the sticks have him beat faster to match his speed, while pen_pressure
+## still sets how hard each beat pushes (Flight uses pen_pressure for that
+## while this is set). Shown on the rig as the beat.
+var beat_rate_pressure := -1.0
 ## Set by the touch sticks while they're in use: when the sticks are let go
 ## (like lifting the pen), he levels his wings but keeps his nose angle,
 ## instead of bringing his nose back to the horizon too. The pen doesn't use
@@ -309,6 +315,8 @@ func _drive_wings() -> void:
 ## means (glide below the flap start pressure, then the throttle bands).
 func _drive_pressure() -> void:
 	rig.flap_pressure = pen_pressure if pen_touching else 0.0
+	if pen_touching and beat_rate_pressure >= 0.0:
+		rig.flap_pressure = maxf(rig.flap_pressure, beat_rate_pressure)
 
 
 ## Pen TILT -> the dragon's body angle. Turns the whole model about his hips.

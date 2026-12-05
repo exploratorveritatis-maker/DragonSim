@@ -984,7 +984,10 @@ func _wingbeat(f: Frame) -> void:
 	var carry_share := 0.0   # how much of his weight the beat is holding up (0..1)
 	if stroke > 0.001:
 		var vg := f.vg
-		var effort := _effort(rig.flap_pressure)
+		# (How hard each beat pushes: the pressure, as the rig beats it - or,
+		# when the touch sticks set his beat rate separately to match his
+		# speed, the pressure they ask for; see pen.beat_rate_pressure.)
+		var effort := _effort(pen.pen_pressure if pen.beat_rate_pressure >= 0.0 else rig.flap_pressure)
 		# Forward flight: thrust along his body.
 		var lazy_push := lazy_flap_push * G / glide_ratio
 		var vt := top_speed_mph * MPH

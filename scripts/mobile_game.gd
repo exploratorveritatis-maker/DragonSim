@@ -93,6 +93,11 @@ func _process(delta: float) -> void:
 	var stick_breath: bool = sticks != null and sticks.visible and sticks.breath_held
 	_ui_breath_down = (pen_breath or stick_breath) and not _editing
 	super._process(delta)
+	# With the touch sticks, the breath button always works, however he's
+	# flying. (The Pose Test only lets the pen's breath through while the pen
+	# is lifted, and the sticks count as a touching pen while they fly him.)
+	if _use_sticks:
+		breath.set_button(_ui_breath_down)
 
 
 func _build_ui() -> void:
@@ -310,6 +315,7 @@ func _save_layout() -> void:
 	cfg.set_value("pen_pad", "size", pad.size.x)
 	cfg.set_value("controls", "twin_sticks", _use_sticks)
 	cfg.set_value("sticks", "breath_button", sticks.breath_spot)
+	cfg.set_value("sticks", "glide_button", sticks.glide_spot)
 	cfg.save(LAYOUT_FILE)
 
 
@@ -322,4 +328,5 @@ func _load_layout() -> void:
 	pad.size = Vector2(s, s)
 	_use_sticks = cfg.get_value("controls", "twin_sticks", _use_sticks)
 	sticks.breath_spot = cfg.get_value("sticks", "breath_button", Vector2(-1.0, -1.0))
+	sticks.glide_spot = cfg.get_value("sticks", "glide_button", Vector2(-1.0, -1.0))
 	sticks.place_controls()

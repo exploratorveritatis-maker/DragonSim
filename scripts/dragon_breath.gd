@@ -3,25 +3,29 @@ class_name DragonBreath
 ## DragonBreath
 ## ---------------------------------------------------------------------------
 ## The breath weapon. One button drives it:
-##   - Press and let go quickly (shorter than tap_threshold): a quick inhale
-##     and a FIREBALL. It tracks lock_target if one is set; otherwise it flies
-##     straight out of his mouth.
-##   - Hold longer: he keeps inhaling (up to his lung capacity). Letting go
-##     releases a FLAMETHROWER stream that lasts longer the longer you held.
+##   - Tap (press and let go quicker than tap_threshold): a FIREBALL. It
+##     tracks lock_target if one is set; otherwise it flies straight out of
+##     his mouth.
+##   - Hold: once the button has been held for tap_threshold, he breathes a
+##     FLAMETHROWER stream for as long as you keep holding it - up to his
+##     lungs' worth (lung_capacity x stream_per_inhale seconds of flame).
+##     Letting go stops it.
 ##   - When the shot or the stream is done, his jaw closes.
-##   - Then a cooldown runs: cooldown_multiplier times how long you held
-##     (a fireball counts as tap_threshold, so 2 x 0.25 = 0.5 seconds).
+##   - Then a cooldown runs: cooldown_multiplier times how long the button
+##     was held (a fireball counts as tap_threshold, so 2 x 0.25 = 0.5 s).
 ##
 ## Call set_button(pressed) every frame from the controls.
 ## This node writes the breath pose weights into the DragonRig.
 ## ---------------------------------------------------------------------------
 
 @export_group("Timing")
-## Holding longer than this (seconds) turns a fireball into a stream.
+## Holding longer than this (seconds) turns a fireball into a stream: the
+## stream starts the moment the button has been held this long.
 @export_range(0.05, 1.0, 0.01) var tap_threshold: float = 0.25
-## The longest inhale his lungs allow, in seconds. Also scales fireball power.
+## His lungs, in seconds of breath. Also scales fireball power. A held stream
+## lasts at most this times Stream Per Inhale.
 @export_range(0.5, 10.0, 0.1) var lung_capacity: float = 3.0
-## Seconds of flame per second of inhale.
+## Seconds of flame his lungs hold, per second of Lung Capacity.
 @export_range(0.2, 3.0, 0.05) var stream_per_inhale: float = 1.0
 ## Cooldown = this times the hold time (a fireball counts as tap_threshold).
 @export_range(0.0, 5.0, 0.1) var cooldown_multiplier: float = 2.0
@@ -83,16 +87,17 @@ func _process(delta: float) -> void:
 				state = State.INHALING
 				held = 0.0
 		State.INHALING:
-			held = minf(held + delta, lung_capacity)
+			# A quick breath in while we find out whether it's a tap or a hold.
+			held += delta
 			if not _button:
-				if held < tap_threshold:
-					state = State.SPITTING
-					spit_left = spit_time
-					_fire_fireball()
-				else:
-					state = State.STREAMING
-					stream_total = held * stream_per_inhale
-					stream_left = stream_total
+				state = State.SPITTING
+				spit_left = spit_time
+				_fire_fireball()
+			elif held >= tap_threshold:
+				# Held: the flame starts now, and runs while the button is held.
+				state = State.STREAMING
+				stream_total = lung_capacity * stream_per_inhale
+				stream_left = stream_total
 		State.SPITTING:
 			jaw_target = 1.0
 			spit_left -= delta
@@ -101,7 +106,8 @@ func _process(delta: float) -> void:
 		State.STREAMING:
 			jaw_target = 1.0
 			stream_left -= delta
-			if stream_left <= 0.0:
+			held += delta
+			if stream_left <= 0.0 or not _button:
 				_start_cooldown()
 		State.COOLDOWN:
 			cooldown_left -= delta
@@ -114,11 +120,12 @@ func _process(delta: float) -> void:
 func _start_cooldown() -> void:
 	state = State.COOLDOWN
 	cooldown_left = cooldown_multiplier * maxf(held, tap_threshold)
+	held = 0.0
 
 
 ## Writes the breath pose weights into the rig.
 func _update_rig(delta: float, jaw_target: float) -> void:
-	var fill := held / lung_capacity
+	var fill := clampf(held / maxf(tap_threshold, 0.001), 0.0, 1.0)
 	var inhale := 0.0
 	var exhale := 0.0
 	match state:
