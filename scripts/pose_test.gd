@@ -96,6 +96,7 @@ func _ready() -> void:
 	wind.terrain = world_terrain
 	add_child(wind)
 	flight.wind_field = wind
+	wind.focus = rig   # reads the land around him ahead of time
 	wind_streaks = WindStreaksScript.new()
 	wind_streaks.name = "WindStreaks"
 	wind_streaks.wind_field = wind

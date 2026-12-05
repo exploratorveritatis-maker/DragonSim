@@ -7,13 +7,25 @@ extends Node
 ## his speed over the ground, so the wind carries him, a headwind slows him
 ## over the ground, and gusts bump him about.
 ##
-## The wind has three parts:
+## The wind has four parts:
 ##   1. A main wind, the same everywhere, whose direction drifts slowly back
 ##      and forth (and whose strength rises and falls a little).
 ##   2. Height: the ground slows the air, so it's calm at the ground and
 ##      reaches full strength around Full Wind Height.
-##   3. Gusts: blobs of faster, slower and sideways air, carried along by
+##   3. The land's shape (Terrain Effects):
+##        - Ridge lift and sinking air: a slope facing into the wind pushes
+##          the air up it (strongest just above the slope, fading with
+##          height); a slope facing away lets it sink down behind.
+##        - Canyons and passes: below their rims, the wind is turned to blow
+##          along them (the part blowing across is blocked) and speeds up,
+##          more in narrow, deep ones.
+##        - Rough air: extra gusts in sinking air behind ridges, and where
+##          several canyons meet (walls, but more ways out than one canyon).
+##   4. Gusts: blobs of faster, slower and sideways air, carried along by
 ##      the main wind and changing as they go, with a little up and down.
+##
+## The land's shape is read once per patch of ground (about 100 ft square)
+## the first time the wind is asked about it, then remembered.
 ##
 ## Everything comes from Wind Seed and the wind's clock (time_s), and nothing is
 ## random, so every player in a multiplayer race who has the same seed and
@@ -66,6 +78,27 @@ const MPH := 1.46667   # feet per second in one mile per hour
 ## of its strength).
 @export_range(0.0, 1.0, 0.05) var gust_vertical: float = 0.3
 
+@export_group("Terrain effects")
+## The land's shape changes the wind (ridge lift, sinking air, canyons). Off =
+## the same wind everywhere (only slowed near the ground).
+@export var terrain_effects: bool = true
+## How strongly a slope facing the wind pushes the air up it, and a slope
+## facing away lets it sink (1 = the air follows the slope; a cliff square to
+## a 10 mph wind gives about 14 ft/s up).
+@export_range(0.0, 3.0, 0.05) var ridge_lift: float = 1.0
+## How far above a slope its push reaches (feet). The lift is strongest just
+## above the slope and halves about every 0.7 x this much higher.
+@export_range(50.0, 3000.0, 10.0) var ridge_lift_height_ft: float = 500.0
+## How strongly canyons and passes turn the wind to blow along them, below
+## their rims (0 = not at all, 1 = fully at the bottom).
+@export_range(0.0, 1.0, 0.05) var canyon_steering: float = 1.0
+## How much faster the wind blows along a narrow, deep canyon or pass (1.35 =
+## 35% faster in the narrowest; wider ones less).
+@export_range(1.0, 3.0, 0.05) var canyon_speedup: float = 1.35
+## Extra gustiness in sinking air behind ridges, and where canyons meet (0 =
+## none; 1 = gusts up to twice as strong there).
+@export_range(0.0, 3.0, 0.05) var lee_turbulence: float = 1.0
+
 @export_group("Shared")
 ## The wind's seed: the same seed and clock gives the same wind for everyone.
 ## (A different seed = differently shaped gusts and drifts.)
@@ -73,8 +106,21 @@ const MPH := 1.46667   # feet per second in one mile per hour
 
 ## The wind's clock (seconds). Counts up by itself; a network game can set it.
 var time_s := 0.0
+## Something to read the land around ahead of time (the dragon). Set by the
+## scene. Reading a patch of land takes a moment, so each frame a little of
+## the land around him is read in advance (a millisecond and a half's worth),
+## nearest first, instead of all at once when the wind is first asked there.
+var focus: Node3D = null
+## How rough the air was at the last point asked about (0 = smooth; for tests).
+var last_rough := 0.0
+var _warm_queue: Array[Vector2i] = []
+var _warm_center := Vector2i(1 << 30, 0)
 ## The land (world_terrain.gd), if any, for the height above the ground.
 var terrain = null
+
+# The land's shape, read per patch (see _patch): key = patch -> its numbers.
+const PATCH_FT := 100.0
+var _patches := {}
 
 var _wander := FastNoiseLite.new()
 var _gust_x := FastNoiseLite.new()
@@ -92,13 +138,45 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	time_s += delta
+	_warm_up()
+
+
+## Reads the land's patches around the focus in advance, nearest first, for
+## about 1.5 ms each frame (out to about 3000 ft).
+func _warm_up() -> void:
+	if focus == null or not terrain_effects or terrain == null or not terrain.has_terrain():
+		return
+	var p := focus.global_position / 0.3048
+	var c := Vector2i(floori(p.x / PATCH_FT), floori(p.z / PATCH_FT))
+	if c.distance_to(_warm_center) > 5.0:
+		_warm_center = c
+		_warm_queue.clear()
+		var reach := 30
+		for dz in range(-reach, reach + 1):
+			for dx in range(-reach, reach + 1):
+				if dx * dx + dz * dz <= reach * reach:
+					_warm_queue.append(c + Vector2i(dx, dz))
+		_warm_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (a - c).length_squared() > (b - c).length_squared())
+	var t0 := Time.get_ticks_usec()
+	while not _warm_queue.is_empty() and Time.get_ticks_usec() - t0 < 1500:
+		var k: Vector2i = _warm_queue.pop_back()
+		_patch(k.x, k.y)
 
 
 ## The air's movement at this point (feet, in the same space as the flight's
 ## position_ft): which way and how fast, in feet per second.
 func wind_at(pos_ft: Vector3) -> Vector3:
-	var main := main_wind_at(pos_ft)
-	if main == Vector3.ZERO or gust_strength <= 0.0:
+	if not enabled or wind_mph <= 0.0:
+		return Vector3.ZERO
+	var full := _main_full()
+	var ground := _ground_ft(pos_ft)
+	var main := full * _height_factor(pos_ft.y - ground)
+	var rough := 0.0
+	if terrain_effects and terrain != null and terrain.has_terrain():
+		var shaped := _shape(pos_ft, ground, full, main)
+		main = Vector3(shaped.x, shaped.y, shaped.z)
+		rough = shaped.w
+	if gust_strength <= 0.0:
 		return main
 	# The gust blobs drift with the wind (so a gust you see coming arrives),
 	# and slowly change shape as they go. (They drift along the starting
@@ -109,8 +187,191 @@ func wind_at(pos_ft: Vector3) -> Vector3:
 	var w := time_s / gust_change_seconds
 	var g := Vector3(_gust_x.get_noise_3d(q.x, q.y + w, q.z), _gust_y.get_noise_3d(q.x, q.y + w, q.z) * gust_vertical, _gust_z.get_noise_3d(q.x, q.y + w, q.z))
 	# (Simplex noise mostly stays within about +-0.7, so it's scaled up to
-	# reach the full Gust Strength now and then.)
-	return main + g * 1.4 * gust_strength * main.length()
+	# reach the full Gust Strength now and then. Rough air near the ground is
+	# gusty even where the steady wind is slowed, so the gusts there go by at
+	# least half the full wind.)
+	var size := Vector2(main.x, main.z).length()
+	if rough > 0.0:
+		size = maxf(size, full.length() * 0.5)
+	return main + g * 1.4 * gust_strength * (1.0 + lee_turbulence * rough) * size
+
+
+## How the land shapes the wind at this point: returns the new wind (x, y,
+## z, in feet per second) and how rough the air is there (w: 0 = smooth).
+##   full   = the main wind at full strength (no slowing near the ground)
+##   main   = the main wind slowed for his height above the ground
+func _shape(pos_ft: Vector3, ground: float, full: Vector3, main: Vector3) -> Vector4:
+	var flat := Vector3(main.x, 0.0, main.z)
+	var full_speed := Vector2(full.x, full.z).length()
+	var here := _land_at(pos_ft.x, pos_ft.z)
+	var rough := 0.0
+	# --- Canyons and passes: below the rim, the wind turns along the canyon
+	# (the part blowing across it is blocked) and speeds up in narrow ones.
+	var along_strength: float = here[5]
+	var wall_top: float = here[6]
+	if along_strength > 0.0 and pos_ft.y < wall_top:
+		var depth := maxf(wall_top - ground, 1.0)
+		var inside := clampf((wall_top - pos_ft.y) / maxf(depth * 0.35, 20.0), 0.0, 1.0) * along_strength * canyon_steering
+		var ang := atan2(here[4], here[3]) * 0.5
+		var axis := Vector3(cos(ang), 0.0, sin(ang))
+		var along := axis * flat.dot(axis) * (1.0 + (canyon_speedup - 1.0) * along_strength)
+		flat = flat.lerp(along, inside)
+	# --- Where canyons meet (walls, but more ways out than a single canyon's
+	# two): rough, the flows from each canyon colliding.
+	var walls_round: float = here[7]
+	var rim_top: float = here[8]
+	if walls_round > 0.0 and pos_ft.y < rim_top:
+		rough += walls_round * 1.5 * clampf((rim_top - pos_ft.y) / 150.0, 0.0, 1.0)
+	# --- Ridge lift and sinking air. Looking downwind along the ground: the
+	# steepest rise ahead (ground that climbs into the wind) pushes the air
+	# up; looking upwind: ground higher behind (a ridge or rim the wind has
+	# just come over) lets it sink and tumble. Both are strongest near the
+	# slope's top and fade higher up.
+	var up := 0.0
+	if full_speed > 0.01 and ridge_lift > 0.0:
+		var dir := Vector3(full.x, 0.0, full.z) / full_speed
+		var rise := 0.0
+		var rise_top := ground
+		var rise_d := INF
+		var fall := 0.0
+		var fall_top := ground
+		var fall_d := INF
+		for d: float in [200.0, 500.0, 1100.0]:
+			var ha := _ground_near(pos_ft.x + dir.x * d, pos_ft.z + dir.z * d)
+			var sa: float = (ha - ground) / d
+			if sa > rise:
+				rise = sa
+				rise_top = ha
+				rise_d = d
+			var hb := _ground_near(pos_ft.x - dir.x * d, pos_ft.z - dir.z * d)
+			var sb: float = (hb - ground) / d
+			if sb > fall:
+				fall = sb
+				fall_top = hb
+				fall_d = d
+		# (Steepness as a share: a gentle slope gives a little, a cliff about
+		# the wind's own speed.)
+		var lift := rise / sqrt(1.0 + rise * rise) * exp(-maxf(pos_ft.y - rise_top, 0.0) / ridge_lift_height_ft)
+		var sheltered := fall / sqrt(1.0 + fall * fall) * exp(-maxf(pos_ft.y - fall_top, 0.0) / ridge_lift_height_ft)
+		# Between two walls (a canyon across the wind), the nearer wall wins:
+		# rising air up the downwind wall's face, sinking air down behind the
+		# upwind wall, mixed in the middle (the air rolls round).
+		var near_rise := 1.0 if fall_d == INF else (0.0 if rise_d == INF else fall_d / (rise_d + fall_d))
+		up = ridge_lift * full_speed * (lift * near_rise - 0.8 * sheltered * (1.0 - near_rise))
+		rough += sheltered
+	last_rough = clampf(rough, 0.0, 1.5)
+	return Vector4(flat.x, main.y + up, flat.z, last_rough)
+
+
+## The ground's height near a point (feet), blended from the patches round
+## it (quicker than asking the land itself, and smoothed over about 100 ft).
+func _ground_near(x: float, z: float) -> float:
+	var fx := x / PATCH_FT
+	var fz := z / PATCH_FT
+	var cx := floori(fx)
+	var cz := floori(fz)
+	var tx := fx - cx
+	var tz := fz - cz
+	return lerpf(lerpf(_patch(cx, cz)[0], _patch(cx + 1, cz)[0], tx), lerpf(_patch(cx, cz + 1)[0], _patch(cx + 1, cz + 1)[0], tx), tz)
+
+
+## The land's shape at a point (feet), blended from the patches round it:
+## [ground, slope x, slope z, canyon direction (2 numbers), how canyon-like,
+## canyon wall top, how much it's a meeting of canyons, local rim top].
+func _land_at(x: float, z: float) -> PackedFloat32Array:
+	var fx := x / PATCH_FT
+	var fz := z / PATCH_FT
+	var cx := floori(fx)
+	var cz := floori(fz)
+	var tx := fx - cx
+	var tz := fz - cz
+	var a := _patch(cx, cz)
+	var b := _patch(cx + 1, cz)
+	var c := _patch(cx, cz + 1)
+	var d := _patch(cx + 1, cz + 1)
+	var out := PackedFloat32Array()
+	out.resize(a.size())
+	for i in a.size():
+		out[i] = lerpf(lerpf(a[i], b[i], tx), lerpf(c[i], d[i], tx), tz)
+	return out
+
+
+## Reads (once) the land's shape at a patch corner: the ground's height and
+## slope, and whether it's in a canyon or pass (walls on both sides, open both
+## ways along it) - checked at two distances, for narrow cracks and for wide
+## canyons and mountain passes.
+func _patch(cx: int, cz: int) -> PackedFloat32Array:
+	var key := cx * 100003 + cz
+	if _patches.has(key):
+		return _patches[key]
+	var x := cx * PATCH_FT
+	var z := cz * PATCH_FT
+	var h0 := _h(x, z)
+	var s := 130.0
+	var gx := (_h(x + s, z) - _h(x - s, z)) / (2.0 * s)
+	var gz := (_h(x, z + s) - _h(x, z - s)) / (2.0 * s)
+	var best := 0.0
+	var best_ang := 0.0
+	var best_top := h0
+	var walls_round := 0.0
+	var rim_top := h0
+	# (Round in 8 directions close in, 16 further out, so narrower cracks
+	# between the samples aren't missed.)
+	for ring in [[400.0, 8], [1200.0, 16]]:
+		var r: float = ring[0]
+		var n: int = ring[1]
+		var hs := PackedFloat32Array()
+		for k in n:
+			var a := k * TAU / n
+			hs.append(_h(x + cos(a) * r, z + sin(a) * r))
+		# Where canyons meet: going round, the walls come in three or more
+		# separate stretches with ways out between them (a single canyon has
+		# two walls, a lone cliff one).
+		# ("Wall" = at least halfway up to the highest ground round the ring,
+		# so the floors of side cracks count as ways out.)
+		var top := h0
+		for hv in hs:
+			top = maxf(top, hv)
+		rim_top = maxf(rim_top, top)
+		var wall_h := h0 + maxf(60.0, (top - h0) * 0.5)
+		var walls := 0
+		for k in n:
+			if hs[k] > wall_h and hs[(k + n - 1) % n] <= wall_h:
+				walls += 1
+		walls_round = maxf(walls_round, clampf(walls - 2.0, 0.0, 1.0))
+		# A canyon or pass: both ends of a line through here open, both sides
+		# across it walled.
+		@warning_ignore("integer_division")
+		var half := n / 2
+		@warning_ignore("integer_division")
+		var quarter := n / 4
+		for k in half:
+			var ends := maxf(hs[k], hs[k + half])
+			var j := (k + quarter) % n
+			var sides := minf(hs[j], hs[(j + half) % n])
+			if sides - h0 < 40.0:
+				continue
+			var strength := clampf((sides - ends) / (sides - h0), 0.0, 1.0)
+			if strength > best:
+				best = strength
+				best_ang = k * TAU / n
+				best_top = sides
+	# (The canyon's direction is stored doubled, as cos and sin of twice the
+	# angle, so a canyon running one way and the same canyon "the other way"
+	# blend together instead of cancelling out.)
+	var v := PackedFloat32Array([h0, gx, gz, cos(best_ang * 2.0), sin(best_ang * 2.0), best, best_top, walls_round, rim_top])
+	_patches[key] = v
+	return v
+
+
+func _h(x: float, z: float) -> float:
+	return terrain.height_ft_quick(x, z)
+
+
+func _ground_ft(pos_ft: Vector3) -> float:
+	if terrain != null and terrain.has_terrain():
+		return terrain.height_ft_at(pos_ft)
+	return 0.0
 
 
 ## The main wind only (no gusts) at this point: its drifting direction and
@@ -118,10 +379,16 @@ func wind_at(pos_ft: Vector3) -> Vector3:
 func main_wind_at(pos_ft: Vector3) -> Vector3:
 	if not enabled or wind_mph <= 0.0:
 		return Vector3.ZERO
+	return _main_full() * _height_factor(pos_ft.y - _ground_ft(pos_ft))
+
+
+## The main wind at full strength (up high, before the ground slows it): its
+## drifting direction and strength right now.
+func _main_full() -> Vector3:
 	var dir_deg := wind_from_deg + direction_wander_deg * _wander.get_noise_1d(time_s / direction_wander_seconds) * 1.4
 	var strength := 1.0 + strength_wander * _wander.get_noise_1d(1000.0 + time_s / (direction_wander_seconds * 0.5)) * 1.4
 	# Blowing FROM dir_deg means moving toward the opposite way.
-	return -_from_dir(dir_deg) * wind_mph * MPH * maxf(strength, 0.0) * _height_factor(pos_ft)
+	return -_from_dir(dir_deg) * wind_mph * MPH * maxf(strength, 0.0)
 
 
 ## The direction the wind comes FROM, for a compass angle: 0 = from straight
@@ -133,9 +400,7 @@ func _from_dir(deg: float) -> Vector3:
 
 ## 0 at the ground, rising to 1 at Full Wind Height and staying 1 above it
 ## (so Wind Mph is the wind's real speed up high).
-func _height_factor(pos_ft: Vector3) -> float:
-	var ground := 0.0
-	if terrain != null and terrain.has_terrain():
-		ground = terrain.height_ft_at(pos_ft)
-	var h := maxf(pos_ft.y - ground, 0.0)
+## (Given his height above the ground, in feet.)
+func _height_factor(above_ground_ft: float) -> float:
+	var h := maxf(above_ground_ft, 0.0)
 	return clampf(pow(h / full_wind_height_ft, height_curve), 0.0, 1.0)

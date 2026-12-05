@@ -41,7 +41,10 @@ const MPH := 1.46667   # feet per second in one mile per hour
 @export_range(0.0, 30.0, 0.5) var show_from_fps: float = 3.0
 ## Each frame, how many spots around the camera are tried for a new streak
 ## (only spots in a current get one). Higher = currents fill in faster.
-@export_range(1, 200, 1) var tries_per_frame: int = 30
+@export_range(1, 200, 1) var tries_per_frame: int = 12
+## Each streak asks the wind how it's moving only every this many frames
+## (taking turns). Lower = follows the air more exactly but costs more.
+@export_range(1, 10, 1) var wind_refresh_frames: int = 4
 
 @export_group("Colour (rising or sinking, feet per second)")
 ## Rising or sinking this fast is the gentlest colour (green / light blue).
@@ -58,6 +61,8 @@ var _mm := MultiMesh.new()
 var _pos: PackedVector3Array = []    # each streak's middle (meters)
 var _age: PackedFloat32Array = []
 var _life: PackedFloat32Array = []
+var _wind: PackedVector3Array = []   # each streak's air movement (feet per second), refreshed now and then
+var _frame := 0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -81,6 +86,7 @@ func _ready() -> void:
 	_pos.resize(count)
 	_age.resize(count)
 	_life.resize(count)
+	_wind.resize(count)
 	for i in count:
 		_age[i] = -1.0   # (placed on the first frame, once there's a camera)
 
@@ -92,6 +98,7 @@ func _process(delta: float) -> void:
 	var center: Vector3 = cam.global_position
 	var spread := spread_ft * FT
 	var tries := tries_per_frame
+	_frame += 1
 	for i in count:
 		_age[i] += delta
 		var p: Vector3 = _pos[i]
@@ -109,7 +116,12 @@ func _process(delta: float) -> void:
 			p = q
 			_life[i] = life_seconds * _rng.randf_range(0.7, 1.3)
 			_age[i] = 0.0
-		var w_ft: Vector3 = wind_field.wind_at(p / FT)   # feet per second
+			_wind[i] = wind_field.wind_at(p / FT)
+		# (Each streak asks the wind again only every few frames, taking turns,
+		# since asking is the costly part and the air changes smoothly.)
+		if (_frame + i) % maxi(wind_refresh_frames, 1) == 0:
+			_wind[i] = wind_field.wind_at(p / FT)
+		var w_ft: Vector3 = _wind[i]   # feet per second
 		p += w_ft * FT * delta
 		_pos[i] = p
 		var length := maxf(w_ft.length() * length_seconds, min_length_ft) * FT

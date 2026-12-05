@@ -242,6 +242,16 @@ func _corners(pos_m: Vector3) -> Array:
 	return hs
 
 
+## Ground height (feet) at the nearest stored point (about 13 ft apart), no
+## blending: quicker, for things that only need the land's rough shape (the
+## wind reading the land). Off the edge of the land it's 0.
+func height_ft_quick(x_ft: float, z_ft: float) -> float:
+	if terrain == null:
+		return 0.0
+	var h: float = terrain.data.get_height(Vector3(x_ft * FT, 0.0, z_ft * FT))
+	return 0.0 if is_nan(h) else h / FT
+
+
 ## Ground height (meters) under a point given in meters - for things that
 ## work in Godot's meters (the camera, fireballs).
 func height_m_at(pos_m: Vector3) -> float:
