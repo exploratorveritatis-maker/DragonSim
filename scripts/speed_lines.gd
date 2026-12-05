@@ -2,11 +2,11 @@ extends Node3D
 ## Speed Lines
 ## ---------------------------------------------------------------------------
 ## Lines streaking past the dragon when he flies fast, to show his speed.
-## Each line hangs still in the air (drifting with the wind) a little way off
-## his path ahead; he flies past it, so the faster he goes the faster they
-## rush by. They point along his path through the air and stretch longer the
-## faster he goes. Below From Mph there are none; they fade in up to Full
-## Mph.
+## They're always head-on to him: each line starts a little way off to one
+## side, ahead of his nose, and rushes straight back past him along his body
+## at his airspeed, so turning or yawing swings the whole stream round with
+## his nose. They stretch longer the faster he goes. Below From Mph there are
+## none; they fade in up to Full Mph.
 ##
 ## Set flight (the scene does). Kept light for phones: one mesh drawn many
 ## times (a MultiMesh).
@@ -40,7 +40,13 @@ const MPH := 1.46667   # feet per second in one mile per hour
 var flight = null
 
 var _mm := MultiMesh.new()
-var _pos: PackedVector3Array = []   # each line's middle (meters)
+# Each line's place around him, measured from him along his nose (feet, +
+# = ahead), and how far out (feet) and which way round (radians) from his
+# nose line. Kept like this (not as a place in the world) so the stream
+# turns with him.
+var _along: PackedFloat32Array = []
+var _out: PackedFloat32Array = []
+var _round: PackedFloat32Array = []
 var _live: PackedByteArray = []
 var _rng := RandomNumberGenerator.new()
 
@@ -62,7 +68,9 @@ func _ready() -> void:
 	mmi.multimesh = _mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
-	_pos.resize(count)
+	_along.resize(count)
+	_out.resize(count)
+	_round.resize(count)
 	_live.resize(count)
 	for i in count:
 		_live[i] = 0
@@ -73,40 +81,39 @@ func _process(delta: float) -> void:
 	if flight == null:
 		return
 	var air: Vector3 = flight.air_velocity     # feet per second
-	var mph := air.length() / MPH
-	var strength := clampf((mph - from_mph) / maxf(full_mph - from_mph, 1.0), 0.0, 1.0)
+	var air_fps := air.length()
+	var strength := clampf((air_fps / MPH - from_mph) / maxf(full_mph - from_mph, 1.0), 0.0, 1.0)
 	var me: Vector3 = flight.position_ft * FT
-	var dir := air.normalized() if air.length() > 1.0 else Vector3.FORWARD
+	var dir: Vector3 = flight.nose_dir
+	# Two directions square to his nose, for placing lines around it.
 	var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
 	var side_a := dir.cross(up).normalized()
 	var side_b := dir.cross(side_a).normalized()
-	var wind: Vector3 = flight.wind_ft * FT
+	var length := maxf(air_fps * length_seconds, 1.0) * FT
+	var shape := Basis.looking_at(dir, up).scaled(Vector3(thickness_ft * FT, thickness_ft * FT, length))
 	# How many lines to show at this speed.
 	var wanted := int(round(count * strength))
 	for i in count:
 		if _live[i] == 1:
-			var p: Vector3 = _pos[i] + wind * delta   # drifting with the air
-			_pos[i] = p
-			# Gone once it's well behind him, or too far off.
-			var rel := p - me
-			if rel.dot(dir) < -20.0 * FT or rel.length() > (ahead_ft + far_ft) * 1.5 * FT:
+			# Rushing back past him at his airspeed.
+			_along[i] -= air_fps * delta
+			# Gone once it's 20 feet behind him.
+			if _along[i] < -20.0:
 				_live[i] = 0
 		if _live[i] == 0:
 			_mm.set_instance_color(i, Color(0, 0, 0, 0))
 			if i >= wanted:
 				continue
-			# A new line somewhere ahead of him, off to one side of his path.
-			var ang := _rng.randf() * TAU
-			var r := _rng.randf_range(near_ft, far_ft) * FT
-			var along := _rng.randf_range(0.2, 1.0) * ahead_ft * FT
-			_pos[i] = me + dir * along + (side_a * cos(ang) + side_b * sin(ang)) * r
+			# A new line somewhere ahead of his nose, off to one side.
+			_round[i] = _rng.randf() * TAU
+			_out[i] = _rng.randf_range(near_ft, far_ft)
+			_along[i] = _rng.randf_range(0.2, 1.0) * ahead_ft
 			_live[i] = 1
-		var length := maxf(air.length() * length_seconds, 1.0) * FT
-		var b := Basis.looking_at(dir, up).scaled(Vector3(thickness_ft * FT, thickness_ft * FT, length))
-		_mm.set_instance_transform(i, Transform3D(b, _pos[i]))
-		# Fading in far ahead, and out once it's passed him (from 20 ft
-		# ahead to 20 ft behind it's at full strength... then gone).
-		var t := clampf(((_pos[i] - me).dot(dir) + 20.0 * FT) / ((ahead_ft + 20.0) * FT), 0.0, 1.0)
+		var p := me + (dir * _along[i] + (side_a * cos(_round[i]) + side_b * sin(_round[i])) * _out[i]) * FT
+		_mm.set_instance_transform(i, Transform3D(shape, p))
+		# Fading in as it appears far ahead, and out over the last stretch
+		# before it's gone behind him.
+		var t := clampf((_along[i] + 20.0) / (ahead_ft + 20.0), 0.0, 1.0)
 		var c := colour
 		c.a = opacity * strength * clampf(t * 6.0, 0.0, 1.0) * clampf((1.0 - t) * 4.0, 0.0, 1.0)
 		_mm.set_instance_color(i, c)

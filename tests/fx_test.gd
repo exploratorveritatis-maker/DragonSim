@@ -31,6 +31,11 @@ func _ready() -> void:
 		t += 0.05
 	await _hold(Vector2.ZERO, Vector2.ZERO, 1.0)
 	_shot("fx_fast")
+	# Yawing hard at speed (right stick sideways): the lines should swing
+	# round with his nose.
+	await _hold(Vector2.ZERO, Vector2(1, 0), 1.5)
+	_shot("fx_yaw")
+	lines.append("yaw: heading %.0f, nose vs path %+.0f deg (sideslip)" % [fl.heading_deg, rad_to_deg(fl.nose_dir.signed_angle_to(fl.air_velocity.normalized(), Vector3.UP))])
 	lines.append("fast: airspeed %.0f mph, wind %.0f mph from %s" % [fl.air_velocity.length() / MPH, fl.wind_ft.length() / MPH, game._wind_note()])
 	# Slow (no speed lines), with strong up-and-down gusts for the streaks.
 	wind.gust_strength = 1.2

@@ -538,6 +538,7 @@ var position_ft := Vector3.ZERO   # the physics point (his body's center), in fe
 var attitude := Basis.IDENTITY    # how he's turned, relative to his start
 var spin := Vector3.ZERO          # turning speed, radians/s: x = pitch (+ nose up), y = yaw (+ left), z = roll (+ right)
 var pitch_deg := 0.0              # nose above (+) or below (-) the horizon
+var nose_dir := Vector3.BACK      # the way his nose points, world directions (unit length)
 var heading_deg := 0.0            # compass heading, 0 = the way he started, clockwise
 var lean_deg := 0.0               # lean to his right (+) or left (-), 180 = upside down
 var total_pitch_turn := 0.0       # how far he has pitched in all, degrees (for the tests)
@@ -837,6 +838,7 @@ func _read_body(f: Frame) -> void:
 	f.body_up = (attitude * Vector3.UP).normalized()
 	f.body_right = (attitude * f.right0).normalized()
 	pitch_deg = rad_to_deg(asin(clampf(f.body_fwd.y, -1.0, 1.0)))
+	nose_dir = f.body_fwd
 	lean_deg = rad_to_deg(atan2(-f.body_right.y, f.body_up.y))
 	if Vector2(f.body_fwd.x, f.body_fwd.z).length() > 0.05:
 		heading_deg = fposmod(-rad_to_deg(_fwd_flat.signed_angle_to(Vector3(f.body_fwd.x, 0.0, f.body_fwd.z).normalized(), Vector3.UP)), 360.0)
