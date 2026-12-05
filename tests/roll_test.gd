@@ -21,6 +21,7 @@ func _ready() -> void:
 	await _wait(1.0)
 	fl = game.flight
 	sticks = game.sticks
+	sticks.invert_pitch = false   # (the tests push up to climb)
 	# For comparison: holding the left stick fully over (a held bank).
 	for hold_s in [1.2, 2.0]:
 		await _restart()

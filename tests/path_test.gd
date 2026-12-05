@@ -20,6 +20,7 @@ func _ready() -> void:
 	await _wait(1.0)
 	fl = game.flight
 	sticks = game.sticks
+	sticks.invert_pitch = false   # (the tests push up to climb)
 	_set_sticks(Vector2.ZERO, Vector2.ZERO)
 	sticks._roll_dir = 0
 	sticks._roll_armed = true

@@ -548,6 +548,8 @@ var _cork_stopping := false       # catching the spin, to come out upright
 var corkscrew_catching: bool:
 	get:
 		return corkscrew_side != 0 and _cork_stopping
+var _kept_pitch_deg := 0.0       # the nose angle to keep while the touch sticks are let go
+var _kept_pitch_set := false
 var _cork_start_climb := 0.0      # the climb angle he held when it began (radians)
 var _cork_push_left := 0.0        # seconds of the outside wing's opening push still to come
 ## How high the physics point is above the ground when his lowest foot is
@@ -673,6 +675,8 @@ func restart() -> void:
 		rig.stop_ragdoll()
 	# He starts in the air: not standing on anything, holding no direction yet.
 	corkscrew_side = 0
+	_kept_pitch_deg = 0.0
+	_kept_pitch_set = false
 	_hold_memory = false
 	_hold_active = false
 	on_ground = false
@@ -1041,6 +1045,17 @@ func _steering(f: Frame) -> Vector2:
 	# not the eased body pose, so steering lets go the moment he's slow enough
 	# to hang.)
 	f.holding = pen.pen_touching and _hang < 0.5 and not on_ground and corkscrew_side == 0
+	# The moment the controls are let go, the nose angle to keep (touch
+	# sticks: see pen.keep_pitch_when_lifted): where his nose is, if you were
+	# last moving it up or down; otherwise the climb angle Hold steering was
+	# holding (so letting go after a turn or a corkscrew keeps the climb you
+	# had, rather than wherever his nose had swung to).
+	if pen.pen_touching:
+		_kept_pitch_set = false
+	elif not _kept_pitch_set:
+		_kept_pitch_set = true
+		_kept_pitch_deg = pitch_deg if (_tilt_had_pitch or not _hold_active) else rad_to_deg(asin(clampf(_hold_d.y, -1.0, 1.0)))
+		_kept_pitch_deg = clampf(_kept_pitch_deg, -max_nose_deg, max_nose_deg)
 	if corkscrew_side != 0:
 		# The corkscrew flies his wings (see _turning_forces). Afterwards,
 		# Hold steering picks up his old climb angle (see _corkscrew_update).
@@ -1133,9 +1148,17 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	# Pen lifted off the screen (hovering the pen): his wings go neutral and he
 	# levels himself - upright, nose to the horizon - like a bird recovering
 	# when the controls are let go. Touch the pen again to take over.
+	# (The touch sticks keep his nose angle instead - see
+	# pen.keep_pitch_when_lifted: he only levels his wings.)
 	if f.levelling > 0.0:
 		var face := _fwd_flat.signed_angle_to(Vector3(f.body_fwd.x, 0.0, f.body_fwd.z).normalized(), Vector3.UP) if Vector2(f.body_fwd.x, f.body_fwd.z).length() > 0.05 else 0.0
 		var level := Basis(Vector3.UP, face)
+		if pen.keep_pitch_when_lifted:
+			# Wings level, nose kept at the angle it had when the sticks were
+			# let go (see _steering): tip the level pose up or down by it,
+			# about his level right-hand side.
+			var r := (level * _fwd_flat).cross(Vector3.UP).normalized()
+			level = Basis(r, deg_to_rad(_kept_pitch_deg)) * level
 		turn += _turn_toward(level, f.body_right, f.body_up, f.body_fwd) * level_reset_strength * maxf(control, 0.5)
 	# Slow and flapping: the beat holds him upright and nose-level (see Slow
 	# Flight Upright). It only steadies what you aren't steering (tilting
@@ -1145,7 +1168,7 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	# centered means hold the angle he's at.)
 	var slow_beat := f.stroke * (1.0 - minf(air, 1.0)) * maxf(cos(deg_to_rad(lean_deg)), 0.0) * (0.0 if f.holding or corkscrew_side != 0 else 1.0)
 	turn.z -= slow_flight_upright * sin(deg_to_rad(lean_deg)) * slow_beat * (1.0 - absf(roll_cmd))
-	turn.x -= slow_flight_upright * sin(deg_to_rad(pitch_deg)) * slow_beat * (1.0 - absf(pitch_cmd))
+	turn.x -= slow_flight_upright * sin(deg_to_rad(pitch_deg)) * slow_beat * (1.0 - absf(pitch_cmd)) * (0.0 if pen.keep_pitch_when_lifted else 1.0)
 	# The air's turning forces fade out as he settles into a hover, and on his
 	# feet.
 	if corkscrew_side != 0 and f.speed > 1.0:
@@ -1601,6 +1624,7 @@ func _corkscrew_update(f: Frame) -> void:
 			_hold_r = r0 if r0.dot(f.body_right) >= 0.0 else -r0
 			_hold_active = true
 			_hold_was_tilting = false
+			_tilt_had_pitch = false
 
 
 ## True while the corkscrew's outside-wing stroke is pushing: it has some of

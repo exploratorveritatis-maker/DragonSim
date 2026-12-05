@@ -72,8 +72,9 @@ var editing := false:
 ## How much of each stick's middle does nothing, as a share of its reach,
 ## so a resting thumb doesn't move anything. (0.12 in the Red Wyvern.)
 @export_range(0.0, 0.5, 0.01) var center_dead_zone: float = 0.12
-## Push the left stick up to dive instead of climb (flight-sim style).
-@export var invert_pitch: bool = false
+## On: push the left stick up to dive, pull it down to climb (flight-sim
+## style). Off: up climbs. (On by default.)
+@export var invert_pitch: bool = true
 ## Draw the faint thumb rings in the bottom corners while no thumb is down.
 @export var show_thumb_hints: bool = true
 
@@ -272,11 +273,14 @@ func _process(delta: float) -> void:
 		pen.tail_yaw = 0.0
 		pen.brake_keeps_nose = false
 		pen.hover_hold = false
+		pen.keep_pitch_when_lifted = false
 		pen.tail_turns_level = false
 	if not visible or pen == null or editing:
 		breath_held = false
 		return
 	pen.brake_keeps_nose = true
+	# Let go of the sticks, he levels his wings but keeps his nose angle.
+	pen.keep_pitch_when_lifted = true
 	breath_held = _breath.held
 	var l := _left.output(center_dead_zone)
 	var r := _right.output(center_dead_zone)
@@ -287,7 +291,8 @@ func _process(delta: float) -> void:
 	var yaw := 0.0
 	if pen.on_ground:
 		# On his feet: the right stick runs and turns him (the pen's slide),
-		# and pulling the left stick up beats the wings to take off.
+		# and the left stick's climb (pulled back - down, with Invert Pitch on)
+		# beats the wings to take off.
 		_roll_dir = 0
 		_level_left = 0.0
 		_hovering = false

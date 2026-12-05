@@ -75,6 +75,11 @@ var tail_turns_level := false
 ## from his wings in the hover stroke (as when the pen is lifted), so he holds
 ## his place instead of flying off along his nose. The pen doesn't use it.
 var hover_hold := false
+## Set by the touch sticks while they're in use: when the sticks are let go
+## (like lifting the pen), he levels his wings but keeps his nose angle,
+## instead of bringing his nose back to the horizon too. The pen doesn't use
+## it (lifting the pen still levels him fully).
+var keep_pitch_when_lifted := false
 
 ## Is the pen touching the screen? (False = hovering above it.)
 var pen_touching := false

@@ -25,6 +25,7 @@ func _ready() -> void:
 	await _wait(1.0)
 	fl = game.flight
 	sticks = game.sticks
+	sticks.invert_pitch = false   # (the tests push up to climb)
 	# --- The nose and lean limits.
 	for run in [["NOSE UP (left stick full up 4 s)", Vector2(0, 1), Vector2.ZERO], ["NOSE DOWN (left stick full down 4 s)", Vector2(0, -1), Vector2.ZERO], ["NOSE UP + THROTTLE 4 s", Vector2(0, 1), Vector2(0, 1)], ["BANK (left stick full right 4 s)", Vector2(1, 0), Vector2.ZERO], ["BANK + NOSE UP (left stick up-right 4 s)", Vector2(1, 1).normalized(), Vector2.ZERO]]:
 		await _restart()
@@ -38,6 +39,28 @@ func _ready() -> void:
 	await _hold(Vector2(1, 0), Vector2(1, 0), 0.12, true)
 	await _hold(Vector2.ZERO, Vector2.ZERO, 2.0, true)
 	lines.append("CORKSCREW still: rolled %.0f deg, lean %+.0f to %+.0f (upside down: %s)" % [sticks._roll_done, _worst.lmin, _worst.lmax, "yes, as it should" if _worst.flip else "NO"])
+	# --- Inverted pitch, and letting go keeps his nose angle.
+	sticks.invert_pitch = true
+	for run in [["pulled DOWN (inverted = climb)", Vector2(0, -1), 0.5], ["pushed UP (inverted = dive)", Vector2(0, 1), 0.5], ["pulled DOWN longer", Vector2(0, -1), 1.0]]:
+		await _restart()
+		await _hold(run[1], Vector2.ZERO, run[2], true)
+		var at_go: float = fl.pitch_deg
+		var line := "INVERTED, left stick %s %.1f s, then let go: nose %+.0f at let-go" % [run[0], run[2], at_go]
+		for wait in [0.5, 1.0, 1.5, 2.0]:
+			await _hold(Vector2.ZERO, Vector2.ZERO, 0.5, false)
+			line += ", %+.0f after %.1f s" % [fl.pitch_deg, wait]
+		line += " (lean %+.0f, %.0f mph)" % [fl.lean_deg, fl.velocity.length() / MPH]
+		lines.append(line)
+	# A corkscrew flicked and let go: he should come back to the climb he had
+	# (level), not keep the nose-low angle the spiral leaves him at.
+	await _restart()
+	await _hold(Vector2(1, 0), Vector2(1, 0), 0.12, true)
+	var cl := "CORKSCREW flicked then let go: nose"
+	for wait in [1.0, 2.0, 3.0, 4.0]:
+		await _hold(Vector2.ZERO, Vector2.ZERO, 1.0, false)
+		cl += " %+.0f after %.0f s," % [fl.pitch_deg, wait]
+	lines.append(cl + " lean %+.0f" % fl.lean_deg)
+	sticks.invert_pitch = false
 	# --- Braking to a stop.
 	await _restart()
 	var t := 0.0

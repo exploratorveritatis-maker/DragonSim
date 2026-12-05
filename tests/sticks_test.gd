@@ -20,6 +20,7 @@ func _ready() -> void:
 	await _wait(1.0)
 	fl = game.flight
 	sticks = game.sticks
+	sticks.invert_pitch = false   # (the tests push up to climb)
 	lines.append("controls: sticks visible %s, pen pad visible %s, pen reader on %s" % [sticks.visible, game.pad.visible, game.reader.enabled])
 
 	# Plain glide, no sticks (baseline for the barrel roll's sideways shift).
