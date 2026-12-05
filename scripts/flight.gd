@@ -1559,6 +1559,20 @@ func _steer_hold(body_right: Vector3, body_fwd: Vector3, fold_cmd: float, both_f
 	var t: Vector2 = pen.raw_tilt_work()    # x: + back (up), y: + right
 	var tilting := t.length() > 0.0
 	_pick_held_direction(tilting, t, body_right, body_fwd)
+	# The tail as a rudder (touch sticks' right stick sideways): while it's
+	# swinging him round, the held direction swings round with him (same
+	# climb angle, his new heading). Otherwise Hold steering would try to
+	# turn him back to the old heading - and with his nose up or down, that
+	# meant banking, so yawing alone slowly rolled him over.
+	if absf(pen.tail_yaw) > 0.01:
+		var face := Vector3(body_fwd.x, 0.0, body_fwd.z)
+		if face.length() > 0.05:
+			var climb := asin(clampf(_hold_d.y, -1.0, 1.0))
+			_hold_d = face.normalized() * cos(climb) + Vector3.UP * sin(climb)
+			var r0 := _hold_d.cross(Vector3.UP)
+			if r0.length() > 0.05:
+				r0 = r0.normalized()
+				_hold_r = r0 if r0.dot(_hold_r) >= 0.0 else -r0
 	# Turn the held direction: up / down about his wings' line, left / right
 	# about straight up.
 	if t.x != 0.0:
