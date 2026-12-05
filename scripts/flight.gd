@@ -914,8 +914,9 @@ func _update_hanging(f: Frame) -> void:
 	# Too slow to glide (below Slow Beat Speed) and off the ground, he keeps
 	# beating even with pressure under 0.01 or the pen lifted - just short of
 	# his weight, or holding, as _wingbeat works out - instead of dropping.
-	# (Not while he's dropping on purpose: see pen.hover_drop.)
-	if not on_ground and hang_air < slow_beat_speed_mph * MPH and not pen.hover_drop:
+	# (Not while he's dropping on purpose - see pen.hover_drop - or while the
+	# glide button is held: see pen.glide_hold.)
+	if not on_ground and hang_air < slow_beat_speed_mph * MPH and not pen.hover_drop and not pen.glide_hold:
 		rig.flap_pressure = maxf(rig.flap_pressure, rig.flap_start_pressure)
 
 

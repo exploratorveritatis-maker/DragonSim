@@ -79,6 +79,11 @@ var hover_hold := false
 ## stop): he stops flapping altogether and falls, instead of his wings
 ## beating to slow him. The pen doesn't use it.
 var hover_drop := false
+## Set by the touch sticks while the glide button is held: he stops flapping
+## even when he's too slow to glide (normally he keeps beating then, rather
+## than dropping). Slow, he sinks and drops his nose to gain speed - your
+## choice. The pen doesn't use it.
+var glide_hold := false
 ## Set by the touch sticks: how fast his wings beat, as a pressure on the
 ## pen's scale (-1 = just from the pressure, as with the pen). Flying fast,
 ## the sticks have him beat faster to match his speed, while pen_pressure

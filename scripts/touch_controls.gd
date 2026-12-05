@@ -410,6 +410,7 @@ func _process(delta: float) -> void:
 		pen.brake_keeps_nose = false
 		pen.hover_hold = false
 		pen.hover_drop = false
+		pen.glide_hold = false
 		pen.keep_pitch_when_lifted = false
 		pen.tail_turns_level = false
 	if not visible or pen == null or editing:
@@ -465,8 +466,15 @@ func _process(delta: float) -> void:
 			pressure = brake_pressure
 		# The hover: braked to a stop, he hovers until you throttle. Holding
 		# his place (brake let go), his wings stay in the hover stroke unless
-		# you're tipping him around with the left stick.
-		pressure = _hover(brake, r.y, pressure)
+		# you're tipping him around with the left stick. (Not while the glide
+		# button is held: gliding slowly, he doesn't settle into a hover but
+		# keeps not flapping - he sinks, and drops his nose to gain speed.)
+		if glide_held and _roll_dir == 0 and brake == 0.0:
+			_hovering = false
+			_hover_catch = false
+			_hover_sinking = false
+		else:
+			pressure = _hover(brake, r.y, pressure)
 		if _hovering and _hover_sinking:
 			# Dropping: wings folded back.
 			slide = Vector2(0.0, hover_drop_tuck)
@@ -517,6 +525,7 @@ func _process(delta: float) -> void:
 	pen.tail_yaw = yaw
 	pen.hover_hold = _hovering and not pen.on_ground
 	pen.hover_drop = _hovering and _hover_sinking and not pen.on_ground
+	pen.glide_hold = glide_held and _roll_dir == 0 and not pen.on_ground
 	# (Only while flying: braking, hovering and on the ground, his beat is
 	# just the pressure.)
 	pen.beat_rate_pressure = beat_rate if (not pen.on_ground and not _hovering and r.y >= 0.0) else -1.0
