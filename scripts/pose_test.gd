@@ -24,9 +24,13 @@ const TouchControlsScript := preload("res://scripts/touch_controls.gd")
 const TargetingScript := preload("res://scripts/targeting.gd")
 const WorldTerrainScript := preload("res://scripts/world_terrain.gd")
 const AttitudeIndicatorScript := preload("res://scripts/attitude_indicator.gd")
+const WindFieldScript := preload("res://scripts/wind_field.gd")
+const WindStreaksScript := preload("res://scripts/wind_streaks.gd")
 
 var rig: DragonRig
 var world_terrain      # the land (world_terrain.gd, using the Terrain3D add-on)
+var wind               # the moving air (wind_field.gd)
+var wind_streaks       # the lines that show it (wind_streaks.gd)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
 var pen               # a PenControls (see scripts/pen_controls.gd)
 var slide_field       # a PenField (see scripts/pen_field.gd)
@@ -73,6 +77,16 @@ func _ready() -> void:
 	flight.pen = pen
 	flight.terrain = world_terrain
 	add_child(flight)
+	# The wind, and the streaks that show it.
+	wind = WindFieldScript.new()
+	wind.name = "Wind"
+	wind.terrain = world_terrain
+	add_child(wind)
+	flight.wind_field = wind
+	wind_streaks = WindStreaksScript.new()
+	wind_streaks.name = "WindStreaks"
+	wind_streaks.wind_field = wind
+	add_child(wind_streaks)
 	target = _make_target()
 	cam = OrbitCamera.new()
 	add_child(cam)
@@ -214,6 +228,29 @@ func _key_axes(left: Key, right: Key, fwd: Key, back: Key) -> Vector3:
 
 
 ## A note on the readout for a few seconds after he touches down.
+## The wind where he is, for the readout: its speed and which way it comes
+## FROM, as a clock around him (12 o'clock = from straight ahead - a
+## headwind; 6 = from behind - a tailwind).
+func _wind_note() -> String:
+	var w: Vector3 = flight.wind_ft
+	var flat := Vector2(w.x, w.z)
+	if flat.length() < 0.5 * 1.46667:
+		return "Wind calm"
+	var fwd: Vector3 = flight.attitude * flight._fwd_flat
+	var ahead := Vector2(fwd.x, fwd.z)
+	if ahead.length() < 0.05:
+		ahead = Vector2(flight._fwd_flat.x, flight._fwd_flat.z)
+	# The way it comes FROM, as an angle clockwise from his nose. (Looking
+	# down with x and z as the 2D axes, his right-hand side is a positive
+	# turn from his nose.)
+	var from := -flat
+	var a := rad_to_deg(ahead.normalized().angle_to(from.normalized()))
+	var clock := int(round(fposmod(a, 360.0) / 30.0)) % 12
+	if clock == 0:
+		clock = 12
+	return "Wind %d mph from %d o'clock" % [int(round(flat.length() / 1.46667)), clock]
+
+
 ## The readout's warning about his wings: DROPPING while he drops on purpose
 ## (the touch sticks' brake held at a stop - his wings are folded, so they're
 ## not flying), otherwise STALL when the air meets his wings too steeply.
@@ -256,8 +293,8 @@ func _update_hud() -> void:
 	var k := 1.0 - exp(-1.0 * get_process_delta_time())
 	_hud_vel = v if _hud_vel == Vector3.INF else _hud_vel.lerp(v, k)
 	var shown: Vector3 = _hud_vel
-	hud.text = "Heading %03d   Speed %d mph (%+.1f mph/s)   Height %d ft   Climb %+d ft/s   Nose vs path %+d deg   Lean %+d deg   Pitch %+d deg   %s%s" % [
-		int(flight.heading_deg), int(round(shown.length() / 1.46667)), flight.speed_change_mph_s, int(flight.position_ft.y - flight.ground_here_ft - flight.hips_above_ground_ft),
+	hud.text = "Heading %03d   Airspeed %d mph (%+.1f mph/s)   Ground %d mph   %s   Height %d ft   Climb %+d ft/s   Nose vs path %+d deg   Lean %+d deg   Pitch %+d deg   %s%s" % [
+		int(flight.heading_deg), int(round((shown - flight.wind_ft).length() / 1.46667)), flight.speed_change_mph_s, int(round(Vector2(shown.x, shown.z).length() / 1.46667)), _wind_note(), int(flight.position_ft.y - flight.ground_here_ft - flight.hips_above_ground_ft),
 		int(round(shown.y)), int(flight.angle_of_attack), int(flight.lean_deg), int(flight.pitch_deg), state,
 		_stall_note(v) + _touchdown_note()]
 

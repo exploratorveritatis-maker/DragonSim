@@ -32,6 +32,9 @@ extends Control
 ##                            yawing also flares that side's wing, and its drag
 ##                            swings him round faster while he slows.
 ##   The brake doesn't lift his nose: it stays where the left stick puts it.
+##   Speeds here are his speed through the AIR (wind_field.gd): in a wind he
+##               keeps his airspeed, and hovering he's carried along with
+##               the wind unless you fly against it.
 ##   Let go of everything and he keeps his speed, his nose angle and his
 ##               course, wings level.
 ##   Nose steeply down, he tucks his wings for the dive by himself and stops
@@ -451,10 +454,10 @@ func _process(delta: float) -> void:
 		# follows him, so letting go keeps the speed he's glided to).
 		if glide_held and _roll_dir == 0:
 			pressure = 0.0
-			_cruise_mph = flight.velocity.length() / 1.46667 if flight != null else _cruise_mph
+			_cruise_mph = flight.air_velocity.length() / 1.46667 if flight != null else _cruise_mph
 		elif flight != null:
 			# Flying fast, his wings beat faster to match (see Wingbeat speed).
-			var mph: float = flight.velocity.length() / 1.46667
+			var mph: float = flight.air_velocity.length() / 1.46667
 			if mph > beat_rate_from_mph:
 				var f := clampf((mph - beat_rate_from_mph) / maxf(beat_rate_full_mph - beat_rate_from_mph, 1.0), 0.0, 1.0)
 				beat_rate = lerpf(beat_rate_min_pressure, 1.0, f)
@@ -487,7 +490,7 @@ func _process(delta: float) -> void:
 				if tuck > dive_stop_flapping_at:
 					pressure = 0.0
 					beat_rate = -1.0
-					_cruise_mph = flight.velocity.length() / 1.46667
+					_cruise_mph = flight.air_velocity.length() / 1.46667
 		# Corkscrew: both sticks hard the same way. While it runs, his wings
 		# tuck part way and his outside wing reaches out (the pen's slide,
 		# forward and to the side); Flight flies the spiral itself.
@@ -529,7 +532,7 @@ func _process(delta: float) -> void:
 func _accelerator(push: float, delta: float) -> float:
 	if flight == null:
 		return 0.0
-	var now_mph: float = flight.velocity.length() / 1.46667
+	var now_mph: float = flight.air_velocity.length() / 1.46667
 	# (Each wingbeat surges him, so his speed is averaged over about a second.)
 	_mph_avg = now_mph if _mph_avg < 0.0 else lerpf(_mph_avg, now_mph, 1.0 - exp(-cruise_smoothing * delta))
 	var mph := _mph_avg
@@ -568,8 +571,12 @@ func _accelerator(push: float, delta: float) -> float:
 func _hover(brake: float, throttle: float, pressure: float) -> float:
 	if flight == null:
 		return pressure
+	# (Stopped means stopped in the air he's in: in a wind, hovering, he's
+	# carried along with it. His rising and sinking go by the ground, since
+	# it's his height he holds.)
 	var v: Vector3 = flight.velocity
-	var across_mph := Vector2(v.x, v.z).length() / 1.46667
+	var air: Vector3 = flight.air_velocity
+	var across_mph := Vector2(air.x, air.z).length() / 1.46667
 	if throttle > 0.1 or _roll_dir != 0 or across_mph > hover_leave_mph:
 		# Throttle (or a corkscrew, or moving off faster than Hover Leave
 		# Mph): flying again.

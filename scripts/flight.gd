@@ -10,6 +10,10 @@ extends Node
 ##
 ## What pushes on him every frame:
 ##   GRAVITY  - pulls him down.
+##   WIND     - all the air's forces on him (lift, drag, his wingbeats' grip
+##              on the air) work from the air moving past him, and the air
+##              itself moves (wind_field.gd): it carries him along, a
+##              headwind slows him over the ground, and gusts bump him.
 ##   LIFT     - his wings push him "up" from his own point of view, more the
 ##              faster he goes and the more his nose is above his direction of
 ##              travel ("angle of attack"). Too steep an angle stalls the wings
@@ -537,6 +541,16 @@ var speed_change_mph_s := 0.0     # how fast he's speeding up (+) or slowing (-)
 ## from his wingbeats. Eased in and out (see Hover Blend Speed); the forces
 ## use _hang, which follows his speed at once.
 var hang_pose := 0.0
+## The wind (wind_field.gd), if any. Set by the scene.
+var wind_field = null
+## The wind where he is this frame (feet per second; zero on the ground).
+var wind_ft := Vector3.ZERO
+## His speed and direction through the air (feet per second): his velocity
+## over the ground, less the wind. His wings, his airspeed and the touch
+## sticks' kept speed all go by this.
+var air_velocity: Vector3:
+	get:
+		return velocity - wind_ft
 ## The corkscrew in progress: -1 = spiralling left, 1 = right, 0 = none.
 var corkscrew_side := 0
 var corkscrew_rolled_deg := 0.0   # how far round the corkscrew he has rolled
@@ -771,6 +785,15 @@ func _process(delta: float) -> void:
 		return
 	var f := _f
 	f.delta = delta
+	# The wind: through this frame, "velocity" is his speed through the AIR
+	# (his speed over the ground, less the wind where he is), since that's
+	# what his wings feel; it goes back to over-the-ground in _move, where the
+	# wind carries him. (On his feet, the wind doesn't push him. Just off the
+	# ground it eases in over half a second, so a takeoff isn't a jolt.)
+	wind_ft = Vector3.ZERO
+	if wind_field != null and not on_ground:
+		wind_ft = wind_field.wind_at(position_ft) * clampf(_air_time / 0.5, 0.0, 1.0)
+	velocity -= wind_ft
 	_read_body(f)
 	_update_hanging(f)
 	_read_wing_shape(f)
@@ -791,7 +814,7 @@ func _process(delta: float) -> void:
 	# The rig shows him standing / running while he's on his feet.
 	rig.ground_amount = 1.0 if on_ground else 0.0
 	rig.ground_speed_mph = Vector3(velocity.x, 0.0, velocity.z).length() / MPH if on_ground else 0.0
-	speed_change_mph_s = lerpf(speed_change_mph_s, (velocity.length() - f.speed_before) / delta / MPH, 1.0 - exp(-4.0 * delta))
+	speed_change_mph_s = lerpf(speed_change_mph_s, ((velocity - wind_ft).length() - f.speed_before) / delta / MPH, 1.0 - exp(-4.0 * delta))
 	_place()
 
 
@@ -1350,6 +1373,8 @@ func _move(f: Frame) -> bool:
 		velocity -= f.body_right * take
 		var kept := spd - absf(take) * turn_speed_loss
 		velocity = velocity.normalized() * maxf(kept, 0.0)
+	# Back to his speed over the ground: the air he's in is moving.
+	velocity += wind_ft
 	position_ft += velocity * delta
 	# The ground (the terrain's surface under him, or flat ground).
 	var ground_before := ground_here_ft   # (the ground under him last frame)
