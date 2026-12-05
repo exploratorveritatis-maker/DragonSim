@@ -247,6 +247,23 @@ func wind_at(pos_ft: Vector3) -> Vector3:
 	return main + g * 1.4 * gust_strength * (1.0 + lee_turbulence * rough) * size
 
 
+## The steady air at a point, without gusts (for the air sight): x, y, z =
+## how it moves (feet per second), w = how fast the plain wind would be
+## there without the land's shaping (to spot where it's sped up). Pass the
+## ground's height there if you know it (or NAN to look it up).
+func steady_at(pos_ft: Vector3, ground_ft: float = NAN) -> Vector4:
+	if not enabled or wind_mph <= 0.0:
+		return Vector4.ZERO
+	var full := _main_full()
+	var ground := _ground_ft(pos_ft) if is_nan(ground_ft) else ground_ft
+	var main := full * _height_factor(pos_ft.y - ground)
+	var plain := Vector2(main.x, main.z).length()
+	if terrain_effects and terrain != null and terrain.has_terrain():
+		var shaped := _shape(pos_ft, ground, full, main)
+		return Vector4(shaped.x, shaped.y, shaped.z, plain)
+	return Vector4(main.x, main.y, main.z, plain)
+
+
 ## How the land shapes the wind at this point: returns the new wind (x, y,
 ## z, in feet per second) and how rough the air is there (w: 0 = smooth).
 ##   full   = the main wind at full strength (no slowing near the ground)
