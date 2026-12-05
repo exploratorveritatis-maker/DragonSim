@@ -239,6 +239,9 @@ var _left := _Stick.new()
 var _right := _Stick.new()
 var _breath: _BreathButton
 var _glide: _BreathButton
+## How far in from each screen edge the controls stay (layout pixels; set by
+## the scene: x = left, y = top, z = right, w = bottom).
+var insets := Vector4(16.0, 16.0, 16.0, 16.0)
 ## Where the glide button sits, as a share of the screen (top-left corner).
 ## Negative = not moved yet: the default spot, above the left thumb.
 var glide_spot := Vector2(-1.0, -1.0)
@@ -288,13 +291,13 @@ func place_controls() -> void:
 	var screen := get_viewport_rect().size
 	_breath.size = Vector2(breath_button_size, breath_button_size)
 	if breath_spot.x < 0.0:
-		_breath.position = Vector2(screen.x - breath_button_size - 46.0, screen.y - breath_button_size - 230.0)
+		_breath.position = Vector2(screen.x - insets.z - breath_button_size - 30.0, screen.y - insets.w - breath_button_size - 214.0)
 	else:
 		_breath.position = breath_spot * screen
 	_breath.keep_on_screen()
 	_glide.size = Vector2(breath_button_size, breath_button_size)
 	if glide_spot.x < 0.0:
-		_glide.position = Vector2(46.0, screen.y - breath_button_size - 230.0)
+		_glide.position = Vector2(insets.x + 30.0, screen.y - insets.w - breath_button_size - 214.0)
 	else:
 		_glide.position = glide_spot * screen
 	_glide.keep_on_screen()
@@ -630,7 +633,7 @@ func _level_out(lx: float, delta: float) -> float:
 func _draw() -> void:
 	var screen := get_viewport_rect().size
 	var reach := stick_reach
-	var hints := [Vector2(30.0 + reach, screen.y - 46.0 - reach), Vector2(screen.x - 30.0 - reach, screen.y - 46.0 - reach)]
+	var hints := [Vector2(insets.x + 14.0 + reach, screen.y - insets.w - 30.0 - reach), Vector2(screen.x - insets.z - 14.0 - reach, screen.y - insets.w - 30.0 - reach)]
 	for i in 2:
 		var s: _Stick = [_left, _right][i]
 		if s.finger != -99:

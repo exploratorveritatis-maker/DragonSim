@@ -48,8 +48,8 @@ const LAYOUT_FILE := "user://mobile_layout.cfg"
 ## Bottom right suits holding the pen in the right hand.
 @export_enum("Bottom right", "Bottom left") var pen_pad_corner: int = 0
 ## The pen pad's starting size (it's square). All sizes here are in layout
-## pixels: the screen is always 648 of them tall (see _build_ui), so 340 is a
-## little over half the screen's height. The slider in the layout editor
+## pixels: the screen's short side is always Layout Short Side (648) of them
+## (see _build_ui), so 340 is a little over half of it. The slider in the layout editor
 ## changes it in-game; that size is saved.
 @export_range(100.0, 640.0, 10.0) var pen_pad_size: float = 340.0
 ## Gap between the pen pad and the screen's edges in its corner (layout
@@ -61,6 +61,15 @@ const LAYOUT_FILE := "user://mobile_layout.cfg"
 @export_range(40.0, 240.0, 2.0) var layout_button_size: float = 56.0
 ## Size of the flight readout's text at the top of the screen.
 @export_range(8, 48, 1) var readout_font_size: int = 16
+## The screen's short side, in layout pixels: every size in this layout is
+## measured on a screen this many layout pixels across its short side (648 =
+## the height held sideways, the width held upright), scaled up to the real
+## screen. Lower = everything bigger.
+@export_range(300.0, 1200.0, 4.0) var layout_short_side: float = 648.0
+## Extra gap kept between the controls and the screen's edges (layout
+## pixels), on top of any part of the screen the phone keeps for itself (the
+## camera cut-out, rounded corners, the gesture bar).
+@export_range(0.0, 120.0, 2.0) var edge_gap: float = 16.0
 
 ## Which controls start in use the first time (after that, the choice made
 ## in the layout editor is saved and used).
@@ -98,27 +107,30 @@ func _process(delta: float) -> void:
 	# is lifted, and the sticks count as a touching pen while they fly him.)
 	if _use_sticks:
 		breath.set_button(_ui_breath_down)
+	_stack_readouts()
 
 
 func _build_ui() -> void:
 	# Screen sizes: every size in this layout (pad, button, text) is measured
-	# on a screen 648 "layout pixels" tall, and scaled up to the real screen.
-	# So it looks the same on the PC window and the phone, however many real
-	# pixels the phone has. (Wider screens just get more room at the sides.)
+	# on a screen Layout Short Side (648) "layout pixels" across its short
+	# side - its height held sideways, its width held upright - and scaled up
+	# to the real screen. So it looks the same on the PC window and the
+	# phone, however many real pixels the phone has, and whichever way it's
+	# held. (Longer screens just get more room along the long side.)
 	var win := get_tree().root
 	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-	win.content_scale_size = Vector2i(1152, 648)
+	_fit_screen()
 	var layer := CanvasLayer.new()
 	# (The screen controls keep working while the game is paused for the
 	# layout editor.)
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
-	# Flight readout, top middle.
+	# Flight readout, across the top (wrapping onto more lines on a narrow,
+	# upright screen; the dial and breath state sit under it - see
+	# _stack_readouts).
 	hud = Label.new()
-	hud.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	hud.offset_left = -500
-	hud.offset_right = 500
+	hud.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hud.offset_top = 6
 	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -177,7 +189,9 @@ func _build_ui() -> void:
 	_use_sticks = start_controls == 1
 	_load_layout()
 	_apply_controls()
-	get_viewport().size_changed.connect(_place_controls)
+	get_viewport().size_changed.connect(func():
+		_fit_screen()
+		_place_controls())
 	_place_controls()
 
 
@@ -290,18 +304,72 @@ func _apply_controls() -> void:
 	_controls_btn.text = "Controls: TOUCH STICKS  (tap for S Pen)" if _use_sticks else "Controls: S PEN  (tap for touch sticks)"
 
 
+## Sizes the layout for the way the phone is held: the short side of the
+## screen is always Layout Short Side layout pixels, held sideways or upright,
+## so the controls and text are the same size either way.
+func _fit_screen() -> void:
+	var win := get_tree().root
+	var long_side := int(round(layout_short_side * 16.0 / 9.0))
+	var want := Vector2i(int(layout_short_side), long_side) if win.size.y > win.size.x else Vector2i(long_side, int(layout_short_side))
+	if win.content_scale_size != want:
+		win.content_scale_size = want
+
+
+## How far in from each screen edge the controls should stay (layout pixels):
+## Edge Gap, plus any part of the screen the phone keeps for itself (only
+## known on the phone). x = left, y = top, z = right, w = bottom.
+func _insets() -> Vector4:
+	var g := edge_gap
+	var out := Vector4(g, g, g, g)
+	if not OS.has_feature("mobile"):
+		return out
+	var win := get_tree().root
+	var safe := DisplayServer.get_display_safe_area()
+	var vis := get_viewport().get_visible_rect().size
+	if win.size.x <= 0 or win.size.y <= 0 or vis.x <= 0.0:
+		return out
+	var k := vis / Vector2(win.size)     # layout pixels per real pixel
+	out.x += maxf(safe.position.x, 0) * k.x
+	out.y += maxf(safe.position.y, 0) * k.y
+	out.z += maxf(win.size.x - safe.end.x, 0) * k.x
+	out.w += maxf(win.size.y - safe.end.y, 0) * k.y
+	return out
+
+
+## Puts the flight readout across the top, inside the edges, and the dial and
+## breath state just under it (it wraps onto more lines on a narrow screen).
+## Run every frame, since the readout's length changes.
+func _stack_readouts() -> void:
+	if hud == null:
+		return
+	var ins := _insets()
+	# (Kept clear of the LAYOUT button in its top corner.)
+	var clear := _layout_btn.size.x + 8.0 if _layout_btn.visible else 0.0
+	hud.offset_left = ins.x + (clear if layout_button_corner == 1 else 0.0)
+	hud.offset_right = -ins.z - (clear if layout_button_corner == 0 else 0.0)
+	hud.offset_top = ins.y - edge_gap + 6.0
+	hud.offset_bottom = hud.offset_top
+	var below: float = hud.offset_top + hud.size.y + 6.0
+	attitude_readout.top_gap = below
+	status.offset_top = below + attitude_readout.dial_size + 6.0
+	status.offset_bottom = status.offset_top
+
+
 ## Puts the pad (in its saved spot, or its corner) and the LAYOUT button on
 ## the screen. Run at the start and whenever the screen size changes.
 func _place_controls() -> void:
 	var screen := get_viewport().get_visible_rect().size
+	var ins := _insets()
+	sticks.insets = ins
 	if _pad_spot.x < 0.0:
 		var x: float = screen.x - pen_pad_margin - pad.size.x if pen_pad_corner == 0 else pen_pad_margin
 		pad.position = Vector2(x, screen.y - pen_pad_margin - pad.size.y)
 	else:
 		pad.position = _pad_spot * screen
 	pad.keep_on_screen()
-	var bx: float = screen.x - 16.0 - _layout_btn.size.x if layout_button_corner == 0 else 16.0
-	_layout_btn.position = Vector2(bx, 16.0)
+	var bx: float = screen.x - ins.z - _layout_btn.size.x if layout_button_corner == 0 else ins.x
+	_layout_btn.position = Vector2(bx, ins.y)
+	sticks.place_controls()
 
 
 ## Remembers where the pad is, as a share of the screen.
