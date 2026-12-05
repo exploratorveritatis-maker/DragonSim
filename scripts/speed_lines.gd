@@ -90,7 +90,9 @@ func _process(delta: float) -> void:
 	var side_a := dir.cross(up).normalized()
 	var side_b := dir.cross(side_a).normalized()
 	var length := maxf(air_fps * length_seconds, 1.0) * FT
-	var shape := Basis.looking_at(dir, up).scaled(Vector3(thickness_ft * FT, thickness_ft * FT, length))
+	# (The stretch goes on the line's own axes - long along its own
+	# direction - so it's applied after turning it, not along the world's.)
+	var shape := Basis.looking_at(dir, up) * Basis.from_scale(Vector3(thickness_ft * FT, thickness_ft * FT, length))
 	# How many lines to show at this speed.
 	var wanted := int(round(count * strength))
 	for i in count:

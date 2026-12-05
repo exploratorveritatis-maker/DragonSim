@@ -35,6 +35,17 @@ func _ready() -> void:
 	# round with his nose.
 	await _hold(Vector2.ZERO, Vector2(1, 0), 1.5)
 	_shot("fx_yaw")
+	# Check every showing line's long axis lines up with his nose.
+	var worst := 0.0
+	var shown := 0
+	for i in game.speed_lines.count:
+		if game.speed_lines._live[i] == 1:
+			var b: Basis = game.speed_lines._mm.get_instance_transform(i).basis
+			# (A line has no front or back, so pointing exactly backwards counts as lined up.)
+			var off := rad_to_deg(b.z.normalized().angle_to(fl.nose_dir))
+			worst = maxf(worst, minf(off, 180.0 - off))
+			shown += 1
+	lines.append("yaw: %d lines; the worst is %.1f deg off his nose; his heading %.0f" % [shown, worst, fl.heading_deg])
 	lines.append("yaw: heading %.0f, nose vs path %+.0f deg (sideslip)" % [fl.heading_deg, rad_to_deg(fl.nose_dir.signed_angle_to(fl.air_velocity.normalized(), Vector3.UP))])
 	lines.append("fast: airspeed %.0f mph, wind %.0f mph from %s" % [fl.air_velocity.length() / MPH, fl.wind_ft.length() / MPH, game._wind_note()])
 	# Slow (no speed lines), with strong up-and-down gusts for the streaks.

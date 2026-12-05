@@ -115,7 +115,9 @@ func _process(delta: float) -> void:
 		var length := maxf(w_ft.length() * length_seconds, min_length_ft) * FT
 		var dir := w_ft.normalized() if w_ft.length() > 0.01 else Vector3.UP
 		var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
-		var b := Basis.looking_at(dir, up).scaled(Vector3(thickness_ft * FT, thickness_ft * FT, length))
+		# (The stretch goes on the line's own axes - long along its own
+		# direction - so it's applied after turning it, not along the world's.)
+		var b := Basis.looking_at(dir, up) * Basis.from_scale(Vector3(thickness_ft * FT, thickness_ft * FT, length))
 		_mm.set_instance_transform(i, Transform3D(b, p))
 		# Fade in, then out, over its life - and out early if it drifts out
 		# of the current.
