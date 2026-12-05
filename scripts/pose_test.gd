@@ -42,6 +42,7 @@ var use_touch := false  # which control scheme is in use
 var _pen_slider: HSlider
 var flight            # flight physics (flight.gd)
 var hud: Label
+var _hud_vel := Vector3.INF     # his velocity, averaged for the readout (INF = not yet)
 var _flight_log: Array[String] = []   # the last 20 seconds of flight, 10 lines a second
 var _log_timer := 0.0
 var _log_clock := 0.0
@@ -249,9 +250,15 @@ func _update_hud() -> void:
 	else:
 		state = "gliding"
 	var v: Vector3 = flight.velocity
+	# (Speed and climb are shown averaged over about a second: each
+	# wingbeat bobs him up and down, and the bob alone would read as several
+	# mph of speed while he hovers in one spot.)
+	var k := 1.0 - exp(-1.0 * get_process_delta_time())
+	_hud_vel = v if _hud_vel == Vector3.INF else _hud_vel.lerp(v, k)
+	var shown: Vector3 = _hud_vel
 	hud.text = "Heading %03d   Speed %d mph (%+.1f mph/s)   Height %d ft   Climb %+d ft/s   Nose vs path %+d deg   Lean %+d deg   Pitch %+d deg   %s%s" % [
-		int(flight.heading_deg), int(v.length() / 1.46667), flight.speed_change_mph_s, int(flight.position_ft.y - flight.ground_here_ft - flight.hips_above_ground_ft),
-		int(v.y), int(flight.angle_of_attack), int(flight.lean_deg), int(flight.pitch_deg), state,
+		int(flight.heading_deg), int(round(shown.length() / 1.46667)), flight.speed_change_mph_s, int(flight.position_ft.y - flight.ground_here_ft - flight.hips_above_ground_ft),
+		int(round(shown.y)), int(flight.angle_of_attack), int(flight.lean_deg), int(flight.pitch_deg), state,
 		_stall_note(v) + _touchdown_note()]
 
 

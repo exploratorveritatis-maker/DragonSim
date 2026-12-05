@@ -26,6 +26,31 @@ func _ready() -> void:
 	fl = game.flight
 	sticks = game.sticks
 	sticks.invert_pitch = false   # (the tests push up to climb)
+	# --- Long vertical climbs: does he roll onto his side at the nose limit?
+	for run in [["NOSE UP 8 s", Vector2(0, 1), Vector2.ZERO], ["NOSE UP + ACCELERATOR 8 s", Vector2(0, 1), Vector2(0, 1)], ["NOSE DOWN 8 s", Vector2(0, -1), Vector2.ZERO]]:
+		await _restart()
+		await _hold(run[1], run[2], 8.0, true)
+		lines.append("%s: nose %+.0f to %+.0f, lean %+.0f to %+.0f, upside down: %s" % [run[0], _worst.pmin, _worst.pmax, _worst.lmin, _worst.lmax, "YES" if _worst.flip else "never"])
+	# --- Braking, but letting go before he's quite stopped (3 to 6 mph).
+	for let_go_at in [6.0, 3.0]:
+		await _restart()
+		var tb := 0.0
+		while _across() > let_go_at and tb < 15.0:
+			await _hold(Vector2.ZERO, Vector2(0, -1), 0.05, false)
+			tb += 0.05
+		var hl := "BRAKE let go at %.1f mph across:" % _across()
+		var hud_lo := 999.0
+		var hud_hi := 0.0
+		for i in 16:
+			await _hold(Vector2.ZERO, Vector2.ZERO, 0.5, false)
+			var hv: float = game._hud_vel.length() / MPH
+			if i >= 6:
+				hud_lo = minf(hud_lo, hv)
+				hud_hi = maxf(hud_hi, hv)
+			if i % 2 == 1:
+				hl += " %.0fs %.1f mph%s," % [0.5 * (i + 1), _across(), " (hovering)" if sticks._hovering else ""]
+		hl += " | readout's speed from 3.5 s on: %.1f to %.1f mph (raw speed now %.1f, rising %+.1f ft/s)" % [hud_lo, hud_hi, _mph(), fl.velocity.y]
+		lines.append(hl)
 	# --- The accelerator: push = speed up, let go = keep speed, brake = slow.
 	await _restart()
 	var acc := "ACCELERATOR:"

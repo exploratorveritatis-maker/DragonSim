@@ -366,6 +366,15 @@ var flying := true
 ## second). Higher = he stops dead at the limit; lower = he drifts past a
 ## little before coming back.
 @export_range(1.0, 40.0, 0.5) var attitude_wall_damping: float = 10.0
+## Nose steeper than this (degrees up or down), with no bank asked for, he's
+## held wings-level more and more firmly up to Max Nose Deg (near vertical,
+## nothing else keeps him from slowly rolling onto his side).
+@export_range(20.0, 89.0, 1.0) var steep_level_from_deg: float = 55.0
+## How hard he's turned back wings-level when steep (per second squared, per
+## unit his wing is tipped). Higher = holds them level more firmly.
+@export_range(0.0, 100.0, 1.0) var steep_level_strength: float = 25.0
+## How quickly any roll is stopped when steep (per second). Higher = steadier.
+@export_range(0.0, 40.0, 0.5) var steep_level_damping: float = 8.0
 ## How far the direction you're turning him toward may run ahead of where he
 ## actually points, in degrees, while you tilt. (If he can't keep up - too
 ## slow, stalling - it waits for him instead of running away.)
@@ -1208,6 +1217,15 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 		var want := Vector2(swing.dot(f.body_right), swing.dot(f.body_up))
 		turn.x = want.x * damp + (want.x - spin.x) * corkscrew_roll_grip + tail_turn.x
 		turn.y = want.y * damp + (want.y - spin.y) * corkscrew_roll_grip + tail_turn.y
+	# Nose steeply up or down (near Max Nose Deg), "lean" stops meaning much -
+	# a little twist about his nose barely tips his wings - so nothing was
+	# holding his wings level and he slowly rolled onto his side. While
+	# you're not asking for a bank (no sideways tilt), keep his wings level
+	# directly: turn him about his nose until his right-hand side is level.
+	if corkscrew_side == 0 and not on_ground and f.holding and absf(pen.raw_tilt_work().y) < 0.05:
+		var steep := clampf((absf(pitch_deg) - steep_level_from_deg) / maxf(max_nose_deg - steep_level_from_deg, 1.0), 0.0, 1.0)
+		if steep > 0.0:
+			turn.z += (steep_level_strength * f.body_right.y - steep_level_damping * spin.z) * steep
 	if corkscrew_side == 0 and not on_ground:
 		turn = _attitude_walls(f, turn)
 	var grounded := 1.0 if on_ground else 0.0
@@ -1547,7 +1565,16 @@ func _steer_hold(body_right: Vector3, body_fwd: Vector3, fold_cmd: float, both_f
 		var axis := _hold_d.cross(body_fwd)
 		if axis.length() > 0.0001:
 			_hold_d = _hold_d.rotated(axis.normalized(), lead - deg_to_rad(hold_max_lead))
-	_hold_r = (_hold_r - _hold_d * _hold_r.dot(_hold_d)).normalized()
+	# His wings' line in the held attitude: always level (square to the held
+	# direction, across the horizon) - banking is added below. (Just keeping
+	# it square to the held direction let it tip over when the held direction
+	# was pulled sideways near vertical, and he slowly rolled onto his side.)
+	var level_r := _hold_d.cross(Vector3.UP)
+	if level_r.length() > 0.05:
+		level_r = level_r.normalized()
+		_hold_r = level_r if level_r.dot(_hold_r) >= 0.0 else -level_r
+	else:
+		_hold_r = (_hold_r - _hold_d * _hold_r.dot(_hold_d)).normalized()
 	# The attitude to fly: along the held direction, banked into the turn as
 	# much as the turn needs (tan(bank) = turn rate x speed / gravity).
 	var bank := clampf(atan(omega * speed / G), -deg_to_rad(hold_max_bank), deg_to_rad(hold_max_bank))

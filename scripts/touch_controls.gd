@@ -146,9 +146,14 @@ var editing := false:
 ##     (harder the faster he's falling), then he holds his place again.
 ## Pushing the right stick up (the accelerator) flies him off again.
 @export_range(0.2, 10.0, 0.1) var hover_stop_mph: float = 1.0
+## Letting go of the brake (or the accelerator) while he's slower than this
+## (mph, across the ground; keep it under Hover Leave Mph) also settles him
+## into the hover, stopping what's left of his drift, rather than keeping
+## that crawl of a speed.
+@export_range(0.0, 30.0, 0.5) var hover_settle_mph: float = 8.0
 ## Moving faster than this across the ground (mph) - tipped forward with the
 ## left stick, say - he's flying again rather than hovering.
-@export_range(2.0, 30.0, 0.5) var hover_leave_mph: float = 8.0
+@export_range(2.0, 30.0, 0.5) var hover_leave_mph: float = 12.0
 ## The hard flapping that stops a drop ends once he's sinking slower than
 ## this (feet per second). Lower = he catches himself more completely (and
 ## may bob up a little); higher = he settles out of the last of the drop more
@@ -575,7 +580,11 @@ func _hover(brake: float, throttle: float, pressure: float) -> float:
 	# smoothed over about a fifth of a second before it's used.)
 	_rise_avg = lerpf(_rise_avg, v.y, 1.0 - exp(-5.0 * get_process_delta_time()))
 	if not _hovering:
-		if brake > 0.0 and across_mph < hover_stop_mph:
+		# Into the hover: braked down to a stop, or let go (no brake, no
+		# accelerator) while already slow - so a slow crawl isn't kept as his
+		# speed.
+		var let_go_slow := brake == 0.0 and throttle <= 0.0 and across_mph < hover_settle_mph and _cruise_mph < hover_settle_mph
+		if (brake > 0.0 and across_mph < hover_stop_mph) or let_go_slow:
 			_hovering = true
 			_hover_sinking = false
 			_hover_catch = false
