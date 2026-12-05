@@ -35,7 +35,7 @@ extends Node
 
 const FT := 0.3048
 ## Bump this when the generator's code changes, so saved land is rebuilt.
-const VERSION := 5
+const VERSION := 6
 
 # Compass directions on the ground (x, z). The dragon starts facing +z, and
 # that's southwest.
@@ -244,12 +244,16 @@ func plan() -> void:
 	rivers.append({"pts": outlet, "water": ow, "hw": rw})
 	valley_pts = PackedVector2Array([exit_pt, lake_center, lake_center + WEST * (lake_radius + 1600.0)])
 	# --- Spires: where the river swings to one side, a spire stands on the
-	# other, away from the hub and the head.
+	# other, away from the hub and the head. (One at each swing first, then a
+	# second one a little further along each swing, until there are enough.)
 	var placed := 0
-	for j in 8:
+	var spots: Array[float] = []
+	for extra in [0.0, 0.07]:
+		for j in 16:
+			spots.append((j + 0.25) / maxf(river_swings, 0.5) + extra)
+	for t in spots:
 		if placed >= spire_count:
 			break
-		var t := (j + 0.25) / maxf(river_swings, 0.5)
 		if t < 0.15 or t > 0.95 or absf(t - hub_t) < 0.1:
 			continue
 		var at := _along(main_pts, main_ts, t)
