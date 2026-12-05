@@ -71,6 +71,10 @@ var tail_yaw := 0.0
 ## instead of around his own body, so holding it over keeps turning him the
 ## same way even while he's upside down - a turning barrel roll.
 var tail_turns_level := false
+## Set by the touch sticks once he's braked to a stop in the air: he hangs
+## from his wings in the hover stroke (as when the pen is lifted), so he holds
+## his place instead of flying off along his nose. The pen doesn't use it.
+var hover_hold := false
 
 ## Is the pen touching the screen? (False = hovering above it.)
 var pen_touching := false

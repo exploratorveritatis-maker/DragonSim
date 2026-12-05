@@ -1,0 +1,137 @@
+extends Node
+## Hover and attitude-limit check (a quick tool, not part of the game), with
+## the touch sticks: nose and lean limits (80 degrees, upside down only in a
+## corkscrew), then braking to a stop, holding his place, sinking with the
+## brake held, and catching the drop when it's let go. Times are game time.
+## Writes res://tests/hover_report.txt, then closes.
+
+const MPH := 1.46667
+
+var lines: Array[String] = []
+var game
+var fl
+var sticks
+var _worst := {}
+var _trace_attitude := false
+var _att := ""
+var _att_mark := 0.0
+
+
+func _ready() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
+	game = load("res://scenes/mobile.tscn").instantiate()
+	game.start_controls = 1
+	add_child(game)
+	await _wait(1.0)
+	fl = game.flight
+	sticks = game.sticks
+	# --- The nose and lean limits.
+	for run in [["NOSE UP (left stick full up 4 s)", Vector2(0, 1), Vector2.ZERO], ["NOSE DOWN (left stick full down 4 s)", Vector2(0, -1), Vector2.ZERO], ["NOSE UP + THROTTLE 4 s", Vector2(0, 1), Vector2(0, 1)], ["BANK (left stick full right 4 s)", Vector2(1, 0), Vector2.ZERO], ["BANK + NOSE UP (left stick up-right 4 s)", Vector2(1, 1).normalized(), Vector2.ZERO]]:
+		await _restart()
+		_trace_attitude = run[0].begins_with("NOSE UP + THROTTLE")
+		_att = "   trace:"
+		await _hold(run[1], run[2], 4.0, true)
+		if _trace_attitude:
+			lines.append(_att)
+		lines.append("%s: nose %+.0f to %+.0f deg, lean %+.0f to %+.0f deg, upside down: %s" % [run[0], _worst.pmin, _worst.pmax, _worst.lmin, _worst.lmax, "YES" if _worst.flip else "never"])
+	await _restart()
+	await _hold(Vector2(1, 0), Vector2(1, 0), 0.12, true)
+	await _hold(Vector2.ZERO, Vector2.ZERO, 2.0, true)
+	lines.append("CORKSCREW still: rolled %.0f deg, lean %+.0f to %+.0f (upside down: %s)" % [sticks._roll_done, _worst.lmin, _worst.lmax, "yes, as it should" if _worst.flip else "NO"])
+	# --- Braking to a stop.
+	await _restart()
+	var t := 0.0
+	while _across() >= sticks.hover_stop_mph and t < 15.0:
+		await _hold(Vector2.ZERO, Vector2(0, -1), 0.05, false)
+		t += 0.05
+	lines.append("BRAKE to under %.1f mph: %.1f s, hovering: %s" % [sticks.hover_stop_mph, t, str(sticks._hovering)])
+	# Brake let go, no fingers: holds his place?
+	var p0: Vector3 = fl.position_ft
+	await _trace("  let go 4 s", Vector2.ZERO, Vector2.ZERO, 4.0, p0)
+	# Brake let go, left stick touched (centered-ish) - touching but not braking.
+	p0 = fl.position_ft
+	await _trace("  left stick touched (tiny nudge) 3 s", Vector2(0.0, 0.05), Vector2.ZERO, 3.0, p0)
+	# Brake held at a stop: sinks.
+	p0 = fl.position_ft
+	await _trace("  brake held 3 s (sink)", Vector2.ZERO, Vector2(0, -1), 3.0, p0)
+	# Let go: catches the drop, then holds.
+	p0 = fl.position_ft
+	await _trace("  brake let go 4 s (catch, then hold)", Vector2.ZERO, Vector2.ZERO, 4.0, p0)
+	# Throttle: flies off.
+	p0 = fl.position_ft
+	await _trace("  throttle 3 s", Vector2.ZERO, Vector2(0, 1), 3.0, p0)
+	var f := FileAccess.open("res://tests/hover_report.txt", FileAccess.WRITE)
+	f.store_string("\n".join(lines))
+	f.close()
+	get_tree().quit()
+
+
+func _across() -> float:
+	return Vector2(fl.velocity.x, fl.velocity.z).length() / MPH
+
+
+## Holds the sticks for a while, keeping track of his most extreme angles.
+func _hold(l: Vector2, r: Vector2, seconds: float, reset_worst: bool) -> void:
+	if reset_worst:
+		_worst = {"pmin": 999.0, "pmax": -999.0, "lmin": 999.0, "lmax": -999.0, "flip": false}
+	var t := 0.0
+	_att_mark = 0.0
+	while t < seconds:
+		_set_sticks(l, r)
+		await get_tree().process_frame
+		t += minf(get_process_delta_time(), 0.05)
+		if not _worst.is_empty():
+			_worst.pmin = minf(_worst.pmin, fl.pitch_deg)
+			_worst.pmax = maxf(_worst.pmax, fl.pitch_deg)
+			_worst.lmin = minf(_worst.lmin, fl.lean_deg)
+			_worst.lmax = maxf(_worst.lmax, fl.lean_deg)
+			if (fl.attitude * Vector3.UP).y < 0.0:
+				_worst.flip = true
+			if _trace_attitude and t >= _att_mark:
+				_att += " | %.2fs nose %+.0f lean %+.0f up.y %.2f %.0f mph hang %.2f" % [t, fl.pitch_deg, fl.lean_deg, (fl.attitude * Vector3.UP).y, fl.velocity.length() / MPH, fl.hang_pose]
+				_att_mark = t + 0.25
+
+
+## Holds the sticks and writes how his height, place and speed went.
+func _trace(label: String, l: Vector2, r: Vector2, seconds: float, p0: Vector3) -> void:
+	var line := label + ":"
+	var t := 0.0
+	var mark := 0.0
+	var lowest := 0.0
+	while t < seconds:
+		_set_sticks(l, r)
+		await get_tree().process_frame
+		t += minf(get_process_delta_time(), 0.05)
+		lowest = minf(lowest, fl.position_ft.y - p0.y)
+		if t >= mark:
+			var d: Vector3 = fl.position_ft - p0
+			line += " | %.1fs height %+.1f ft, moved %.1f ft, rising %+.1f ft/s, %.1f mph" % [t, d.y, Vector2(d.x, d.z).length(), fl.velocity.y, _across()]
+			mark += 0.5
+	var dd: Vector3 = fl.position_ft - p0
+	line += " || end: height %+.1f ft (lowest %+.1f), moved %.1f ft across, %.1f mph, nose %+.0f, hovering %s" % [dd.y, lowest, Vector2(dd.x, dd.z).length(), _across(), fl.pitch_deg, str(sticks._hovering)]
+	lines.append(line)
+
+
+func _restart() -> void:
+	_set_sticks(Vector2.ZERO, Vector2.ZERO)
+	sticks._roll_dir = 0
+	sticks._roll_armed = true
+	sticks._level_left = 0.0
+	sticks._hovering = false
+	sticks._hover_catch = false
+	fl.restart()
+	await _wait(0.3)
+
+
+func _set_sticks(l: Vector2, r: Vector2) -> void:
+	sticks._left.value = l
+	sticks._left.finger = 0 if l != Vector2.ZERO else -99
+	sticks._right.value = r
+	sticks._right.finger = 1 if r != Vector2.ZERO else -99
+
+
+func _wait(seconds: float) -> void:
+	var t := 0.0
+	while t < seconds:
+		await get_tree().process_frame
+		t += minf(get_process_delta_time(), 0.05)

@@ -467,12 +467,18 @@ func _check_air() -> void:
 	_pen(true, 0.001, Vector2.ZERO, Vector2.ZERO)
 	_run(4.0)
 	_check("Held dive (tilt forward half 1 s, centered 4 s, gliding): nose angle", fl.pitch_deg, -25.0, -15.0, "deg")
-	# Loop: tilt fully back from 80 mph at full pressure.
+	# No loops: tilt fully back from 80 mph at full pressure, and his nose stops
+	# at Max Nose Deg; he never goes over onto his back.
 	_start_air(80.0)
-	var turned0: float = fl.total_pitch_turn
 	_pen(true, 1.0, Vector2.ZERO, Vector2(0, -1))
-	_run(6.0)
-	_check("Loop (tilt fully back 6 s from 80 mph): nose turned", fl.total_pitch_turn - turned0, 300.0, 720.0, "deg")
+	var nose_most := -90.0
+	var lowest_up := 1.0
+	for i in 60:
+		_run(0.1)
+		nose_most = maxf(nose_most, fl.pitch_deg)
+		lowest_up = minf(lowest_up, (fl.attitude * Vector3.UP).y)
+	_check("No loop (tilt fully back 6 s from 80 mph): highest nose angle", nose_most, fl.max_nose_deg - 15.0, fl.max_nose_deg + 3.0, "deg")
+	_check("No loop: never on his back (his back's lowest point upward, 0 = on his side)", lowest_up, 0.0, 1.0, "")
 	# Steep turn, then let go: he goes back to the angle he held before it.
 	_start_air(100.0)
 	var head0: float = fl.heading_deg

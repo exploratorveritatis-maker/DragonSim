@@ -52,7 +52,7 @@ func _ready() -> void:
 		await _hold(Vector2.ZERO, Vector2(0, -1), 0.1)
 		lo = minf(lo, fl.position_ft.y - h0)
 		hi = maxf(hi, fl.position_ft.y - h0)
-	lines.append("  ...held 6 s more: height %+.1f ft after 6 s (bobbing %+.1f to %+.1f ft), speed %.1f mph" % [fl.position_ft.y - h0, lo, hi, _mph()])
+	lines.append("  ...held 6 s more (stopped, so he sinks): height %+.1f ft after 6 s (bobbing %+.1f to %+.1f ft), speed %.1f mph" % [fl.position_ft.y - h0, lo, hi, _mph()])
 
 	# Nose up / down: left stick up / down.
 	await _restart()
@@ -135,6 +135,9 @@ func _ready() -> void:
 func _restart() -> void:
 	_set_sticks(Vector2.ZERO, Vector2.ZERO)
 	sticks._roll_dir = 0
+	sticks._hovering = false
+	sticks._hover_catch = false
+	sticks._hover_sinking = false
 	sticks._roll_armed = true
 	fl.restart()
 	await _wait(0.3)

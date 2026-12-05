@@ -87,6 +87,41 @@ var editing := false:
 ## height. Lower = he sinks slowly once stopped; higher = he climbs.
 @export_range(0.0, 0.1, 0.001) var brake_pressure: float = 0.01
 
+@export_group("Hover (braked to a stop)")
+## Braking (right stick down) slows him to a stop. Once he's slower than this
+## (mph, across the ground), he hovers:
+##   - brake let go: he holds his place by flapping;
+##   - brake held: his wings relax back and he sinks (as fast as Flight's
+##     Hover Sink Speed Fps);
+##   - letting go of the brake while sinking: one hard burst of flapping stops
+##     the drop, then he holds his place again.
+## Pushing the right stick up (throttle) flies him off again.
+@export_range(0.2, 10.0, 0.1) var hover_stop_mph: float = 1.0
+## Moving faster than this across the ground (mph) - tipped forward with the
+## left stick, say - he's flying again rather than hovering.
+@export_range(2.0, 30.0, 0.5) var hover_leave_mph: float = 8.0
+## The hard flapping that stops a drop ends once he's sinking slower than
+## this (feet per second). Lower = he catches himself more completely (and
+## may bob up a little); higher = he settles out of the last of the drop more
+## gently.
+@export_range(0.0, 5.0, 0.1) var hover_catch_until_fps: float = 0.5
+## How hard he flaps to stop a drop (the pen's pressure, 0.01 to 1). Higher =
+## stops the drop sooner but shoots back up further before settling; 1 = his
+## hardest flapping.
+@export_range(0.02, 1.0, 0.01) var hover_catch_pressure: float = 0.15
+## Holding his place, his wings stay in the hover stroke (swept back, like the
+## brake, 0 to 1), which also stops him drifting across the ground. 0 = his
+## normal wing shape (he drifts more). (While you use the left stick to tip
+## him around in the hover, his wings go back to normal so he can move.)
+@export_range(0.0, 1.0, 0.05) var hover_hold_sweep: float = 1.0
+## Holding his place, he works back to the height he stopped at: how fast,
+## per second, for each foot he's off it (he climbs or sinks at up to
+## Hover Hold Max Fps to get back). Higher = holds his height more tightly.
+@export_range(0.0, 5.0, 0.1) var hover_hold_gain: float = 1.5
+## The fastest he climbs back up to the height he's holding (feet per
+## second). (Sinking back down, he sinks at Flight's Hover Sink Speed Fps.)
+@export_range(0.5, 20.0, 0.5) var hover_hold_max_fps: float = 4.0
+
 @export_group("Corkscrew (both sticks)")
 ## Both sticks pushed hard the same way sideways start a corkscrew: a roll that
 ## spirals him round to a new heading that way (the pull is automatic). The
@@ -135,6 +170,12 @@ var breath_spot := Vector2(-1.0, -1.0)
 var _roll_dir := 0              # -1 = corkscrewing left, 1 = right, 0 = not
 var _roll_done := 0.0           # degrees rolled so far
 var _roll_armed := true         # sticks have come back since the last one
+# The hover (braked to a stop).
+var _hovering := false          # stopped in the air: holding his place (or sinking, braking)
+var _hover_catch := false       # flapping hard to stop a drop
+var _hover_height := 0.0        # the height he's holding (feet)
+var _hover_sinking := false     # the brake was held at a stop (he was sinking)
+var _rise_avg := 0.0            # his rising speed, smoothed over his wingbeats (feet/s)
 var _level_left := 0.0          # seconds of levelling out left after a roll
 
 
@@ -226,9 +267,11 @@ func _on_kept_clear(pos: Vector2) -> bool:
 
 func _process(delta: float) -> void:
 	if pen != null and (not visible or editing):
-		# Not in use: hand the tail and the brake's nose back to the pen.
+		# Not in use: hand the tail, the brake's nose and the hover back to
+		# the pen.
 		pen.tail_yaw = 0.0
 		pen.brake_keeps_nose = false
+		pen.hover_hold = false
 		pen.tail_turns_level = false
 	if not visible or pen == null or editing:
 		breath_held = false
@@ -247,6 +290,9 @@ func _process(delta: float) -> void:
 		# and pulling the left stick up beats the wings to take off.
 		_roll_dir = 0
 		_level_left = 0.0
+		_hovering = false
+		_hover_catch = false
+		_hover_sinking = false
 		slide = r
 		pressure = maxf(nose_up, 0.0)
 		tilt = Vector2(0.0, -nose_up)
@@ -259,6 +305,12 @@ func _process(delta: float) -> void:
 		var brake := maxf(-r.y, 0.0)
 		if brake > 0.0:
 			pressure = brake_pressure
+		# The hover: braked to a stop, he hovers until you throttle. Holding
+		# his place (brake let go), his wings stay in the hover stroke unless
+		# you're tipping him around with the left stick.
+		pressure = _hover(brake, r.y, pressure)
+		if _hovering and brake == 0.0 and l.length() < 0.1:
+			slide = Vector2(0.0, -hover_hold_sweep)
 		# Right stick sideways = a gentle yaw, by the tail. Braking at the
 		# same time also flares that side's wing (the pen's back-and-to-the-
 		# side slide: the inside wing flares, the other opens toward glide),
@@ -284,15 +336,75 @@ func _process(delta: float) -> void:
 			tilt = Vector2.ZERO
 		elif _level_left > 0.0:
 			tilt.x = _level_out(l.x, delta)
-	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0
+	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0 or _hovering
 	pen.pen_touching = active
 	pen.pen_pressure = pressure if active else 0.0
 	pen.pen_tilt = tilt
 	pen.pen_slide = slide if active else Vector2.ZERO
 	pen.tail_yaw = yaw
+	pen.hover_hold = _hovering and not pen.on_ground
 	# During a roll (and levelling out after it), the tail turns him around
 	# the horizon, so holding it over makes a turning barrel roll.
 	pen.tail_turns_level = _roll_dir != 0 or _level_left > 0.0
+
+
+## The hover, once he's braked to a stop in the air. Returns the wingbeat
+## pressure to use (the pen's pressure: 0.01 holds his height, under 0.01
+## sinks, 1 flaps hard).
+func _hover(brake: float, throttle: float, pressure: float) -> float:
+	if flight == null:
+		return pressure
+	var v: Vector3 = flight.velocity
+	var across_mph := Vector2(v.x, v.z).length() / 1.46667
+	if throttle > 0.1 or _roll_dir != 0 or across_mph > hover_leave_mph:
+		# Throttle (or a corkscrew, or moving off faster than Hover Leave
+		# Mph): flying again.
+		_hovering = false
+		_hover_catch = false
+		return pressure
+	# (His wingbeats bob him up and down every beat, so his rising speed is
+	# smoothed over about half a second before it's used.)
+	_rise_avg = lerpf(_rise_avg, v.y, 1.0 - exp(-3.0 * get_process_delta_time()))
+	if not _hovering:
+		if brake > 0.0 and across_mph < hover_stop_mph:
+			_hovering = true
+			_hover_sinking = false
+			_hover_catch = false
+			_hover_height = flight.position_ft.y
+		else:
+			return pressure
+	if brake > 0.0:
+		# Brake held: wings relaxed back (the slide stays back), no lift
+		# beyond what slows the fall - he sinks.
+		_hover_sinking = true
+		_hover_catch = false
+		_hover_height = flight.position_ft.y
+		return 0.0
+	# Brake let go after sinking: flap hard until the drop is stopped, then
+	# hold the height he caught himself at.
+	if _hover_sinking:
+		_hover_sinking = false
+		_hover_catch = true
+	if _hover_catch:
+		if _rise_avg < -hover_catch_until_fps:
+			_hover_height = flight.position_ft.y
+			return hover_catch_pressure
+		_hover_catch = false
+		_hover_height = flight.position_ft.y
+	# Holding his place: back toward the height he's holding, ignoring the
+	# last foot or so (his wingbeats bob him about that much anyway). (The
+	# pen's pressure sets the hover: 0.01 holds, below 0.01 sinks, above
+	# climbs at a speed that grows with it - see Flight's Hover Climb Speed
+	# Fps.)
+	var off: float = _hover_height - flight.position_ft.y
+	off = signf(off) * maxf(absf(off) - 1.0, 0.0)
+	var want: float = clampf(off * hover_hold_gain, -flight.hover_sink_speed_fps, hover_hold_max_fps)
+	if want < -0.3:
+		return 0.0
+	if want > 0.3:
+		var start: float = flight.rig.flap_start_pressure
+		return start + (1.0 - start) * clampf(want / maxf(flight.hover_climb_speed_fps, 1.0), 0.0, 1.0)
+	return brake_pressure
 
 
 ## The corkscrew: starts one (on Flight) when both sticks are pushed hard the

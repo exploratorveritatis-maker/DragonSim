@@ -347,6 +347,25 @@ var flying := true
 ## that takes a steep bank (60 degrees a second at 100 mph needs about 78).
 ## Lower = gentler, flatter turns at speed.
 @export_range(10.0, 85.0, 1.0) var hold_max_bank: float = 80.0
+## The steepest his nose may point up or down, in degrees, flying (not on his
+## feet). He can't go past it - no loops, no flipping over the top or under -
+## and the same limit holds his lean (Max Lean Deg below): he only goes
+## upside down in a corkscrew.
+@export_range(30.0, 89.0, 1.0) var max_nose_deg: float = 80.0
+## The furthest he may lean (bank) either way, in degrees, except in a
+## corkscrew. Keep it a little above Hold Max Bank (the steepest bank Hold
+## steering asks for), or it gets in the way of his sharpest turns. (And
+## whatever his nose and lean, his back never tips below the horizon -
+## that's on his back - except in a corkscrew.)
+@export_range(30.0, 89.0, 1.0) var max_lean_deg: float = 85.0
+## How hard he's pushed back once past Max Nose Deg or Max Lean Deg (per
+## second squared, per radian over). Higher = a firmer wall; too high can
+## look like a bounce.
+@export_range(1.0, 100.0, 1.0) var attitude_wall_strength: float = 30.0
+## How quickly a swing toward either limit is stopped as he nears it (per
+## second). Higher = he stops dead at the limit; lower = he drifts past a
+## little before coming back.
+@export_range(1.0, 40.0, 0.5) var attitude_wall_damping: float = 10.0
 ## How far the direction you're turning him toward may run ahead of where he
 ## actually points, in degrees, while you tilt. (If he can't keep up - too
 ## slow, stalling - it waits for him instead of running away.)
@@ -803,7 +822,9 @@ func _update_hanging(f: Frame) -> void:
 	# idles in place). With the pen down and the slide centered his wings are
 	# in their normal shape, so even slow he's flying: his beat drives him
 	# along his nose and Hold steering holds his angle.
-	var hover_stroke: float = _slide_brake if pen.pen_touching else 1.0
+	# (The touch sticks hover him with his wings in the hover stroke too,
+	# once he's stopped: see pen.hover_hold.)
+	var hover_stroke: float = 1.0 if (not pen.pen_touching or pen.hover_hold) else _slide_brake
 	_hang = _slow_beat * hover_stroke
 	# (His body eases into and out of the hanging pose; the forces use _hang
 	# directly, so they never lag behind his speed.)
@@ -1139,6 +1160,8 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 		var want := Vector2(swing.dot(f.body_right), swing.dot(f.body_up))
 		turn.x = want.x * damp + (want.x - spin.x) * corkscrew_roll_grip + tail_turn.x
 		turn.y = want.y * damp + (want.y - spin.y) * corkscrew_roll_grip + tail_turn.y
+	if corkscrew_side == 0 and not on_ground:
+		turn = _attitude_walls(f, turn)
 	var grounded := 1.0 if on_ground else 0.0
 	return turn * (1.0 - hang_pose) * (1.0 - grounded)
 
@@ -1454,6 +1477,13 @@ func _steer_hold(body_right: Vector3, body_fwd: Vector3, fold_cmd: float, both_f
 		_hold_d = _hold_d.rotated(Vector3.UP, -omega * delta)
 		_hold_r = _hold_r.rotated(Vector3.UP, -omega * delta)
 	_hold_d = _hold_d.normalized()
+	# The held direction never points steeper than Max Nose Deg up or down.
+	var top_sin := sin(deg_to_rad(max_nose_deg))
+	if absf(_hold_d.y) > top_sin:
+		var level := Vector3(_hold_d.x, 0.0, _hold_d.z)
+		if level.length() < 0.001:
+			level = Vector3(body_fwd.x, 0.0, body_fwd.z)
+		_hold_d = level.normalized() * cos(deg_to_rad(max_nose_deg)) + Vector3.UP * top_sin * signf(_hold_d.y)
 	# Rule 5, the landing flare (see Landing Flare Deg).
 	if landing_flare_height_ft > 0.0 and pen.pen_pressure < rig.flap_start_pressure:
 		var low := clampf(2.0 - height_above_ground_ft / landing_flare_height_ft, 0.0, 1.0)
@@ -1586,6 +1616,48 @@ func _cork_into_turn(vdir: Vector3) -> Vector3:
 	if flat.length() < 0.05:
 		return Vector3.ZERO
 	return flat.normalized().cross(Vector3.UP) * float(corkscrew_side)
+
+
+## The limits on his nose angle and lean (Max Nose Deg, Max Lean Deg),
+## outside a corkscrew. Near a limit, any turning that would carry him further
+## is taken away and any swing toward it is stopped; past it, he's pushed back.
+## Works on the turn as a rotation in the world, so it holds however he's
+## banked.
+func _attitude_walls(f: Frame, turn: Vector3) -> Vector3:
+	# His spin, and the turn so far, as rotations in the world.
+	var w_spin := f.body_right * spin.x + f.body_up * spin.y + f.body_fwd * spin.z
+	var w_turn := f.body_right * turn.x + f.body_up * turn.y + f.body_fwd * turn.z
+	var walls: Array = []
+	# Nose: the axis that swings his nose back toward the horizon.
+	var level := Vector3(f.body_fwd.x, 0.0, f.body_fwd.z)
+	if level.length() > 0.001:
+		var back := f.body_fwd.cross(level.normalized())
+		if back.length() > 0.001:
+			walls.append([back.normalized(), absf(pitch_deg) - max_nose_deg])
+	# Lean: the axis that rolls him back toward upright.
+	walls.append([f.body_fwd * -signf(lean_deg), absf(lean_deg) - max_lean_deg])
+	# His back below the horizon (on his back): with his nose steep, rolling
+	# over the top doesn't show as much lean, so this catches it directly -
+	# the axis that turns his back up toward the sky.
+	var back_up := f.body_up.cross(Vector3.UP)
+	if back_up.length() > 0.001:
+		walls.append([back_up.normalized(), 3.0 - rad_to_deg(asin(clampf(f.body_up.y, -1.0, 1.0)))])
+	for wall in walls:
+		var axis: Vector3 = wall[0]
+		var over: float = wall[1]          # degrees past the limit (negative = short of it)
+		if over < -5.0:
+			continue
+		# Within 5 degrees of the limit: fade out turning toward it ...
+		var toward := minf(w_turn.dot(axis), 0.0)
+		var fade := clampf(-over / 5.0, 0.0, 1.0)
+		w_turn -= axis * toward * (1.0 - fade)
+		# ... and stop any swing toward it.
+		var swing := minf(w_spin.dot(axis), 0.0)
+		w_turn -= axis * swing * attitude_wall_damping * (1.0 - fade)
+		# Past it: push back.
+		if over > 0.0:
+			w_turn += axis * deg_to_rad(over) * attitude_wall_strength
+	return Vector3(w_turn.dot(f.body_right), w_turn.dot(f.body_up), w_turn.dot(f.body_fwd))
 
 
 ## The steering never pulls his wings past stalling (or pushes them past
