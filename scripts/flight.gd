@@ -186,6 +186,11 @@ var flying := true
 ## How fast leaning turns him on the spot while hovering, degrees per second
 ## (at a 45 degree lean).
 @export_range(5.0, 180.0, 5.0) var hover_turn_rate: float = 60.0
+## How fast the tail (touch sticks: right stick sideways) turns him on the
+## spot while hovering, degrees per second with the stick pushed all the way.
+## (In flight the tail works through the air - Tail Rudder Power - but
+## hanging in a hover there's no airflow for it, so this turns him instead.)
+@export_range(5.0, 180.0, 5.0) var hover_yaw_rate: float = 60.0
 ## How quickly his body settles into and out of hanging (hover pose).
 @export_range(0.2, 10.0, 0.1) var hover_blend_speed: float = 2.0
 
@@ -1330,6 +1335,9 @@ func _body_poses(f: Frame, cmd: Vector2, turn: Vector3) -> Vector3:
 		var want_pitch := deg_to_rad(clampf(want_deg, -60.0, 85.0))
 		var want_lean := deg_to_rad(cmd.y * hover_tilt_range)
 		_hang_heading -= deg_to_rad(hover_turn_rate) * (rad_to_deg(want_lean) / 45.0) * hang_pose * f.delta
+		# The tail (touch sticks' right stick sideways) turns him on the spot
+		# too, without leaning him (see Hover Yaw Rate).
+		_hang_heading -= deg_to_rad(hover_yaw_rate) * pen.tail_yaw * hang_pose * f.delta
 		var target := Basis(Vector3.UP, _hang_heading) * Basis(_fwd_flat, want_lean) * Basis(f.right0, want_pitch)
 		turn += _turn_toward(target, f.body_right, f.body_up, f.body_fwd) * hover_steadiness * hang_pose
 	_was_hanging = hang_pose > 0.0
