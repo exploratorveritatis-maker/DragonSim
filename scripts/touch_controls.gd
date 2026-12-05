@@ -228,6 +228,10 @@ var editing := false:
 @export_group("Breath and glide buttons")
 ## Size of the breath and glide buttons (layout pixels).
 @export_range(40.0, 250.0, 2.0) var breath_button_size: float = 110.0
+## Where the glide and breath buttons start (and go back to on Reset): how far
+## in from the screen's side edges (layout pixels). Further in leaves room to
+## drag out from them toward the edge, to work the sticks.
+@export_range(0.0, 300.0, 2.0) var button_side_gap: float = 90.0
 
 # The accelerator: the speed he's keeping (mph), and the steady wingbeat
 # effort that holds it (found as he flies).
@@ -291,13 +295,13 @@ func place_controls() -> void:
 	var screen := get_viewport_rect().size
 	_breath.size = Vector2(breath_button_size, breath_button_size)
 	if breath_spot.x < 0.0:
-		_breath.position = Vector2(screen.x - insets.z - breath_button_size - 30.0, screen.y - insets.w - breath_button_size - 214.0)
+		_breath.position = Vector2(screen.x - insets.z - breath_button_size - button_side_gap, screen.y - insets.w - breath_button_size - 214.0)
 	else:
 		_breath.position = breath_spot * screen
 	_breath.keep_on_screen()
 	_glide.size = Vector2(breath_button_size, breath_button_size)
 	if glide_spot.x < 0.0:
-		_glide.position = Vector2(insets.x + 30.0, screen.y - insets.w - breath_button_size - 214.0)
+		_glide.position = Vector2(insets.x + button_side_gap, screen.y - insets.w - breath_button_size - 214.0)
 	else:
 		_glide.position = glide_spot * screen
 	_glide.keep_on_screen()
