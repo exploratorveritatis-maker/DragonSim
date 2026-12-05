@@ -2,7 +2,10 @@ extends Node3D
 ## Wind Streaks (air currents)
 ## ---------------------------------------------------------------------------
 ## Shows the air currents you can use or should avoid - air rising or
-## sinking - as short lines drifting with the air around the camera. The
+## sinking - as short lines drifting with the air around the camera, out to
+## Far Spread Ft. Further-off streaks are drawn bigger (thicker and longer,
+## growing with their distance), so currents stay visible a long way off,
+## about the same size on screen as the near ones. The
 ## ordinary wind isn't shown here (that's the arrow beside the attitude dial);
 ## only air moving up or down faster than Show From Fps gets a streak.
 ## Each streak points the way the air moves there, stretched longer the
@@ -20,9 +23,14 @@ const MPH := 1.46667   # feet per second in one mile per hour
 
 @export_group("Streaks")
 ## How many streaks there are around the camera at once.
-@export_range(0, 1000, 10) var count: int = 160
-## How far around the camera they're spread (feet).
+@export_range(0, 1000, 10) var count: int = 300
+## Close to the camera (within this many feet) streaks are their normal size;
+## further off they're drawn bigger, in step with their distance (at twice
+## this far, twice the size), so they look about the same size on screen.
 @export_range(20.0, 600.0, 5.0) var spread_ft: float = 120.0
+## How far from the camera streaks can be (feet). More of them are kept close
+## than far: about a quarter within Spread Ft.
+@export_range(100.0, 8000.0, 50.0) var far_spread_ft: float = 2500.0
 ## Each streak's length: the distance the air moves in this many seconds.
 ## Higher = longer streaks.
 @export_range(0.02, 2.0, 0.01) var length_seconds: float = 0.25
@@ -41,7 +49,7 @@ const MPH := 1.46667   # feet per second in one mile per hour
 @export_range(0.0, 30.0, 0.5) var show_from_fps: float = 3.0
 ## Each frame, how many spots around the camera are tried for a new streak
 ## (only spots in a current get one). Higher = currents fill in faster.
-@export_range(1, 200, 1) var tries_per_frame: int = 12
+@export_range(1, 200, 1) var tries_per_frame: int = 20
 ## Each streak asks the wind how it's moving only every this many frames
 ## (taking turns). Lower = follows the air more exactly but costs more.
 @export_range(1, 10, 1) var wind_refresh_frames: int = 4
@@ -97,19 +105,24 @@ func _process(delta: float) -> void:
 		return
 	var center: Vector3 = cam.global_position
 	var spread := spread_ft * FT
+	var far := maxf(far_spread_ft, spread_ft) * FT
 	var tries := tries_per_frame
 	_frame += 1
 	for i in count:
 		_age[i] += delta
 		var p: Vector3 = _pos[i]
-		var dead: bool = _age[i] < 0.0 or _age[i] > _life[i] or p.distance_to(center) > spread * 1.2
+		var dead: bool = _age[i] < 0.0 or _age[i] > _life[i] or p.distance_to(center) > far * 1.1
 		if dead:
 			# Hidden until a spot in a current is found for it.
 			_mm.set_instance_color(i, Color(0, 0, 0, 0))
 			if tries <= 0:
 				continue
 			tries -= 1
-			var q := center + Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.6, 0.6), _rng.randf_range(-1, 1)) * spread
+			# (A random direction, mostly sideways, at a distance that's more
+			# often close than far.)
+			var dist := lerpf(spread * 0.1, far, pow(_rng.randf(), 2.2))
+			var a := _rng.randf() * TAU
+			var q := center + Vector3(cos(a), _rng.randf_range(-0.45, 0.45), sin(a)).normalized() * dist
 			if absf(wind_field.wind_at(q / FT).y) < show_from_fps:
 				_age[i] = -1.0
 				continue
@@ -124,12 +137,14 @@ func _process(delta: float) -> void:
 		var w_ft: Vector3 = _wind[i]   # feet per second
 		p += w_ft * FT * delta
 		_pos[i] = p
-		var length := maxf(w_ft.length() * length_seconds, min_length_ft) * FT
+		# Bigger further off (see Spread Ft).
+		var size := maxf(1.0, p.distance_to(center) / spread)
+		var length := maxf(w_ft.length() * length_seconds, min_length_ft) * FT * size
 		var dir := w_ft.normalized() if w_ft.length() > 0.01 else Vector3.UP
 		var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
 		# (The stretch goes on the line's own axes - long along its own
 		# direction - so it's applied after turning it, not along the world's.)
-		var b := Basis.looking_at(dir, up) * Basis.from_scale(Vector3(thickness_ft * FT, thickness_ft * FT, length))
+		var b := Basis.looking_at(dir, up) * Basis.from_scale(Vector3(thickness_ft * FT * size, thickness_ft * FT * size, length))
 		_mm.set_instance_transform(i, Transform3D(b, p))
 		# Fade in, then out, over its life - and out early if it drifts out
 		# of the current.

@@ -35,6 +35,9 @@ func _ready() -> void:
 	var w0: Vector2 = C + TL.WEST * (R + 160.0) + TL.NORTH * 120.0
 	var w1: Vector2 = C + TL.WEST * R
 	await _view("streak_windward", Vector3(w0.x, rim - 20.0, w0.y), Vector3(w1.x, rim - 60.0, w1.y))
+	# 1b. The same cliff from 2000 ft out, higher up.
+	var f0: Vector2 = C + TL.WEST * (R + 610.0) + TL.NORTH * 300.0
+	await _view("streak_far", Vector3(f0.x, rim + 60.0, f0.y), Vector3(w1.x, rim - 80.0, w1.y))
 	# 2. The east (sheltered) cliff, from out beyond it.
 	var e0: Vector2 = C + TL.EAST * (R + 160.0) + TL.NORTH * 120.0
 	var e1: Vector2 = C + TL.EAST * R
