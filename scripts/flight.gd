@@ -271,6 +271,8 @@ var flying := true
 ## degrees, so his beat pushes against his motion. As he comes to a stop he
 ## eases back toward level (see Brake Settle Speed), because leaning back at a
 ## standstill would push him backwards. Pen tilt leans him away from it.
+## (Pen only: with the touch sticks he keeps his nose angle into the hover,
+## so your aim doesn't jump; this is the most nose-up he'll keep there.)
 @export_range(0.0, 80.0, 1.0) var hover_angle: float = 40.0
 ## His body angle while idle-hovering: slide centered, or pen lifted off the
 ## screen (degrees nose-up; 0 = level). Sliding back part way puts him part
@@ -630,6 +632,11 @@ var _brake_settle := 0.0
 # nose-down a full forward tilt tips him.
 var _hang_base_deg := 0.0
 var _hang_lowest_deg := 0.0
+# With the touch sticks: the nose angle (degrees) he had when he settled into
+# the hover, which he keeps while hanging instead of rearing to the brake
+# angle (so the crosshair stays where you were aiming). It follows his nose
+# while he's flying and freezes the moment he starts to hang.
+var _hang_keep_deg := 0.0
 var _hang_heading := 0.0          # which way he faces while hanging, radians about "up"
 var _was_hanging := false
 
@@ -859,6 +866,17 @@ func _update_hanging(f: Frame) -> void:
 	# How far back he leans when hanging: level (the idle angle) with the slide
 	# centered or the pen lifted, back toward the brake angle as you slide back.
 	_hang_base_deg = lerpf(idle_hover_angle, hover_angle, _slide_brake * _brake_settle)
+	# The touch sticks: the brake never rears his nose, not even as he settles
+	# into the hover. He hangs at the nose angle he had when he got there
+	# (kept between the most nose-down a hover allows and the brake angle, so
+	# a steep nose doesn't hang him at a silly angle), and the left stick
+	# tilts him from there. He angles his wingbeat to push straight up at
+	# that kept angle (see "Which way the lifting push points" in the
+	# wingbeat step), so he hovers in place with his nose still aimed.
+	if pen.brake_keeps_nose:
+		if hang_pose <= 0.0:
+			_hang_keep_deg = clampf(rad_to_deg(asin(clampf(f.body_fwd.y, -1.0, 1.0))), -hover_max_nose_down, hover_angle)
+		_hang_base_deg = _hang_keep_deg
 	_hang_lowest_deg = minf(maxf(_hang_base_deg - hover_tip_forward_range, -hover_max_nose_down), _hang_base_deg)
 	# How slow he is, for his wingbeats (0 = flying fast enough for the air,
 	# 1 = slow: below half Hang Speed). Moving slowly across the ground - so
@@ -1081,8 +1099,18 @@ func _wingbeat(f: Frame) -> void:
 		#     straight up, and his nose does the driving (the thrust above).
 		# It's sized so its upward part is what's needed; tipped over past 30
 		# degrees from upright it fades, and upside down it's gone.
+		#   - with the touch sticks, hanging at the nose angle he kept (see
+		#     _hang_keep_deg), he angles his stroke to push straight up at that
+		#     angle, so he stays in place with his nose (and your aim) up or
+		#     down; tilting from there with the left stick tilts the push.
 		var upright := clampf(f.body_up.y * 2.0, 0.0, 1.0)
-		var lift_way := Vector3.UP.lerp(f.body_up / maxf(f.body_up.y, 0.5), _hang)
+		var stroke_up := f.body_up
+		if pen.brake_keeps_nose and _hang_keep_deg != 0.0:
+			# Turn his "up" back by the kept angle, around his right side. (The
+			# sign makes the turn lower his nose, whichever way "right" points.)
+			var nose_up_sign := signf(f.body_right.cross(f.body_fwd).dot(f.body_up))
+			stroke_up = f.body_up.rotated(f.body_right, -nose_up_sign * deg_to_rad(_hang_keep_deg))
+		var lift_way := Vector3.UP.lerp(stroke_up / maxf(stroke_up.y, 0.5), _hang)
 		f.acc += lift_way * up_push * upright * stroke * pulse
 	# (Tells the rig how much his wings are carrying, so it beats faster when
 	# the beat is doing the lifting - see the rig's Loaded Beat Rate.)

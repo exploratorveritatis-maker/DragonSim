@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/brake_nose_test.gd" id="1_bnt"]
+
+[node name="BrakeNoseTest" type="Node"]
+script = ExtResource("1_bnt")
