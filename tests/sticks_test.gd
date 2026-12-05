@@ -41,7 +41,9 @@ func _ready() -> void:
 	a = _snap()
 	var t := 0.0
 	var top := -1e9
-	while _mph() > 1.0 and t < 12.0:
+	# (Speed across the ground: once he's stopped, holding the brake drops him,
+	# and the drop is speed too.)
+	while Vector2(fl.velocity.x, fl.velocity.z).length() / MPH > 1.0 and t < 12.0:
 		await _hold(Vector2.ZERO, Vector2(0, -1), 0.1)
 		t += 0.1
 		top = maxf(top, fl.position_ft.y - a.y)
@@ -136,6 +138,9 @@ func _ready() -> void:
 func _restart() -> void:
 	_set_sticks(Vector2.ZERO, Vector2.ZERO)
 	sticks._roll_dir = 0
+	sticks._cruise_mph = -1.0
+	sticks._accel_was = 0
+	sticks._mph_avg = -1.0
 	sticks._hovering = false
 	sticks._hover_catch = false
 	sticks._hover_sinking = false

@@ -109,6 +109,9 @@ func _turned(b: Dictionary) -> float:
 func _restart() -> void:
 	_set_sticks(Vector2.ZERO, Vector2.ZERO)
 	sticks._roll_dir = 0
+	sticks._cruise_mph = -1.0
+	sticks._accel_was = 0
+	sticks._mph_avg = -1.0
 	sticks._roll_armed = true
 	sticks._level_left = 0.0
 	fl.restart()

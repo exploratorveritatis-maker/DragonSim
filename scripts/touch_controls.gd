@@ -78,11 +78,42 @@ var editing := false:
 ## Draw the faint thumb rings in the bottom corners while no thumb is down.
 @export var show_thumb_hints: bool = true
 
-@export_group("Throttle and brake (right stick)")
-## The wingbeat pressure just past the right stick's center (the pen's
-## pressure scale: 0.01 = the lazy flap that holds height in a hover, 1 =
-## full). The throttle runs from this at a small push to 1 at full up.
-@export_range(0.0, 1.0, 0.001) var throttle_min_pressure: float = 0.01
+@export_group("Accelerator and brake (right stick)")
+## The right stick is an accelerator, not a throttle: pushing it up speeds him
+## up (harder the further you push), and letting go keeps whatever speed he's
+## at - he flaps just enough to hold it. Pulling it down brakes, and letting
+## go of the brake keeps the speed he's slowed to. (Diving still speeds him up
+## and climbing still slows him: holding a speed only works his wings, it
+## never brakes him for you.)
+##
+## The wingbeat a small push gives (the pen's pressure scale): the push runs
+## from this to his hardest beat (1) at full push. The further you push, the
+## harder he beats and the quicker he speeds up. (0.4 and up, his beats come
+## without pauses between them, so the push is felt at once.)
+@export_range(0.01, 1.0, 0.01) var accelerate_min_pressure: float = 0.4
+## Holding a speed, he beats as hard as level flight at that speed needs
+## (worked out from his flight settings), plus this much extra for each mph
+## he's off it (the pen's pressure scale, 0 to 1). Higher = holds it more
+## tightly; too high and his flapping surges. (Each wingbeat surges him a
+## little anyway - a few mph at a slow beat - so his speed is judged
+## averaged over about a second.)
+@export_range(0.0, 0.5, 0.005) var cruise_gain: float = 0.05
+## Climbing or diving gently, level flight's effort isn't quite right, so he
+## slowly adjusts it while he's close to the kept speed (per second, per mph
+## off). Higher = settles sooner; too high and his speed swings around.
+@export_range(0.0, 0.2, 0.002) var cruise_settle: float = 0.01
+## ... and only while he's within this many mph of the kept speed.
+@export_range(0.5, 20.0, 0.5) var cruise_settle_within_mph: float = 3.0
+## Holding a speed, he eases off his beat while he's speeding up, and works
+## harder while he's slowing down, before he's even off the kept speed (the
+## pen's pressure scale, per mph-per-second). This stops his speed swinging
+## past the kept speed and back. Higher = steadier; too high and he's slow to
+## get back to it.
+@export_range(0.0, 0.3, 0.005) var cruise_damping: float = 0.1
+## How quickly the speed he's judged by catches up with his real speed (per
+## second). Lower = judged over longer (smooths out each wingbeat's surge,
+## but reacts later).
+@export_range(0.2, 10.0, 0.1) var cruise_smoothing: float = 5.0
 ## The wingbeat pressure while braking (right stick down). 0.01 = the hold
 ## flap: he doesn't climb while braking, and once stopped he hangs at that
 ## height. Lower = he sinks slowly once stopped; higher = he climbs.
@@ -170,6 +201,12 @@ var editing := false:
 ## Size of the breath button (layout pixels).
 @export_range(40.0, 250.0, 2.0) var breath_button_size: float = 110.0
 
+# The accelerator: the speed he's keeping (mph), and the steady wingbeat
+# effort that holds it (found as he flies).
+var _cruise_mph := -1.0         # -1 = not set yet (taken from his speed)
+var _cruise_trim := 0.0         # the slow adjustment to level flight's effort (see Cruise Settle)
+var _accel_was := 0             # last frame: 1 = accelerating, -1 = braking, 0 = neither
+var _mph_avg := -1.0            # his speed, averaged over about a second (mph)
 var _left := _Stick.new()
 var _right := _Stick.new()
 var _breath: _BreathButton
@@ -311,16 +348,17 @@ func _process(delta: float) -> void:
 		_hovering = false
 		_hover_catch = false
 		_hover_sinking = false
+		_cruise_mph = -1.0
+		_mph_avg = -1.0
 		slide = r
 		pressure = maxf(nose_up, 0.0)
 		tilt = Vector2(0.0, -nose_up)
 	else:
 		# Left stick: nose up/down and bank (the pen's tilt: + y = nose down).
 		tilt = Vector2(l.x, -nose_up)
-		# Right stick up = throttle, down = brake.
-		if r.y > 0.0:
-			pressure = lerpf(throttle_min_pressure, 1.0, r.y)
+		# Right stick up = accelerator, down = brake; centered = keep speed.
 		var brake := maxf(-r.y, 0.0)
+		pressure = _accelerator(r.y, delta)
 		if brake > 0.0:
 			pressure = brake_pressure
 		# The hover: braked to a stop, he hovers until you throttle. Holding
@@ -357,7 +395,7 @@ func _process(delta: float) -> void:
 			tilt = Vector2.ZERO
 		elif _level_left > 0.0:
 			tilt.x = _level_out(l.x, delta)
-	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0 or _hovering
+	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0 or _hovering or (not pen.on_ground and _cruise_mph >= 0.0)
 	pen.pen_touching = active
 	pen.pen_pressure = pressure if active else 0.0
 	pen.pen_tilt = tilt
@@ -368,6 +406,49 @@ func _process(delta: float) -> void:
 	# During a roll (and levelling out after it), the tail turns him around
 	# the horizon, so holding it over makes a turning barrel roll.
 	pen.tail_turns_level = _roll_dir != 0 or _level_left > 0.0
+
+
+## The accelerator (right stick up), and keeping speed when it's centered.
+## Returns the wingbeat pressure (the pen's scale: under 0.01 = gliding, no
+## flapping; 1 = his hardest). Braking is handled by the caller; this keeps
+## track of the speed to hold after it.
+func _accelerator(push: float, delta: float) -> float:
+	if flight == null:
+		return 0.0
+	var now_mph: float = flight.velocity.length() / 1.46667
+	# (Each wingbeat surges him, so his speed is averaged over about a second.)
+	_mph_avg = now_mph if _mph_avg < 0.0 else lerpf(_mph_avg, now_mph, 1.0 - exp(-cruise_smoothing * delta))
+	var mph := _mph_avg
+	var now := 1 if push > 0.0 else (-1 if push < 0.0 else 0)
+	# Taking off, or letting go of the accelerator or the brake: keep the
+	# speed he's at right now.
+	if _cruise_mph < 0.0 or (now == 0 and _accel_was != 0):
+		_cruise_mph = now_mph
+		_mph_avg = now_mph
+	_accel_was = now
+	if now < 0:
+		# Braking: the speed to keep follows him down.
+		_cruise_mph = now_mph
+		return 0.0
+	if now > 0:
+		# Accelerating: the further you push, the harder he beats.
+		_cruise_mph = now_mph
+		return lerpf(accelerate_min_pressure, 1.0, push)
+	# Beat just hard enough to hold the speed being kept: level flight's
+	# effort for that speed, plus extra for how far off he is, plus a slow
+	# adjustment while he's close to it. (Faster than it in a dive, he simply
+	# glides - this never brakes.)
+	var off: float = _cruise_mph - mph
+	if absf(off) < cruise_settle_within_mph:
+		_cruise_trim = clampf(_cruise_trim + off * cruise_settle * delta, -0.3, 0.5)
+	var effort: float = clampf(flight.level_effort_for(_cruise_mph) + _cruise_trim + off * cruise_gain - flight.speed_change_mph_s * cruise_damping, 0.0, 1.0)
+	var start: float = flight.rig.flap_start_pressure
+	# Only well over the kept speed does he stop flapping and glide; otherwise
+	# he keeps at least his lazy flap going, so his wings don't keep stopping
+	# and starting (they take a moment to get going again).
+	if off < -3.0 and effort <= 0.0:
+		return 0.0
+	return start + (1.0 - start) * effort
 
 
 ## The hover, once he's braked to a stop in the air. Returns the wingbeat

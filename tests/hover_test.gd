@@ -26,6 +26,43 @@ func _ready() -> void:
 	fl = game.flight
 	sticks = game.sticks
 	sticks.invert_pitch = false   # (the tests push up to climb)
+	# --- The accelerator: push = speed up, let go = keep speed, brake = slow.
+	await _restart()
+	var acc := "ACCELERATOR:"
+	acc += " start %.1f mph;" % _mph()
+	await _hold(Vector2.ZERO, Vector2.ZERO, 5.0, false)
+	acc += " no sticks 5 s -> %.1f;" % _mph()
+	var tp := "   during the full push:"
+	for i in 8:
+		await _hold(Vector2.ZERO, Vector2(0, 1), 0.25, false)
+		tp += " %.2fs %.1f mph (beat %.2f, kept %.1f, touching %s, r %s)" % [0.25 * (i + 1), _mph(), game.pen.pen_pressure, sticks._cruise_mph, str(game.pen.pen_touching), str(sticks._right.output(sticks.center_dead_zone))]
+	acc += " full push 2 s -> %.1f;" % _mph()
+	var kept := _mph()
+	var lo := kept
+	var hi := kept
+	var tr := "   after letting go of the full push:"
+	for i in 10:
+		await _hold(Vector2.ZERO, Vector2.ZERO, 0.5, false)
+		lo = minf(lo, _mph())
+		hi = maxf(hi, _mph())
+		tr += " %.1fs %.1f mph (beat %.2f, kept %.1f)" % [0.5 * (i + 1), _mph(), game.pen.pen_pressure, sticks._cruise_mph]
+	acc += " let go 5 s -> %.1f (ranged %.1f to %.1f);" % [_mph(), lo, hi]
+	await _hold(Vector2.ZERO, Vector2(0, 0.5), 2.0, false)
+	acc += " half push 2 s -> %.1f;" % _mph()
+	await _hold(Vector2.ZERO, Vector2.ZERO, 3.0, false)
+	acc += " let go 3 s -> %.1f;" % _mph()
+	await _hold(Vector2.ZERO, Vector2(0, -1), 1.0, false)
+	acc += " brake 1 s -> %.1f;" % _mph()
+	kept = _mph()
+	await _hold(Vector2.ZERO, Vector2.ZERO, 5.0, false)
+	acc += " let go 5 s -> %.1f (was %.1f);" % [_mph(), kept]
+	lines.append(acc)
+	lines.append(tp)
+	lines.append(tr)
+	await _restart()
+	var y0: float = fl.position_ft.y
+	await _hold(Vector2.ZERO, Vector2.ZERO, 5.0, false)
+	lines.append("  ...height over 5 s holding speed with no sticks: %+.1f ft, nose %+.0f" % [fl.position_ft.y - y0, fl.pitch_deg])
 	# --- The nose and lean limits.
 	for run in [["NOSE UP (left stick full up 4 s)", Vector2(0, 1), Vector2.ZERO], ["NOSE DOWN (left stick full down 4 s)", Vector2(0, -1), Vector2.ZERO], ["NOSE UP + THROTTLE 4 s", Vector2(0, 1), Vector2(0, 1)], ["BANK (left stick full right 4 s)", Vector2(1, 0), Vector2.ZERO], ["BANK + NOSE UP (left stick up-right 4 s)", Vector2(1, 1).normalized(), Vector2.ZERO]]:
 		await _restart()
@@ -89,6 +126,10 @@ func _ready() -> void:
 	get_tree().quit()
 
 
+func _mph() -> float:
+	return fl.velocity.length() / MPH
+
+
 func _across() -> float:
 	return Vector2(fl.velocity.x, fl.velocity.z).length() / MPH
 
@@ -138,6 +179,10 @@ func _trace(label: String, l: Vector2, r: Vector2, seconds: float, p0: Vector3) 
 func _restart() -> void:
 	_set_sticks(Vector2.ZERO, Vector2.ZERO)
 	sticks._roll_dir = 0
+	sticks._cruise_mph = -1.0
+	sticks._accel_was = 0
+	sticks._mph_avg = -1.0
+	sticks._cruise_trim = 0.0
 	sticks._roll_armed = true
 	sticks._level_left = 0.0
 	sticks._hovering = false

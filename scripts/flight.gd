@@ -655,6 +655,27 @@ func begin() -> void:
 
 
 ## Puts him back at the start height and speed, level, facing the start way.
+## The wingbeat effort (0 = the lazy flap, 1 = his hardest) that would just
+## hold this speed (mph) in level flight with his wings open: his beat's push
+## worked out the same way _wingbeat does, set equal to the air's drag at that
+## speed. 0 or less means even the lazy flap would speed him up (he can glide
+## to hold it); over 1 means he can't hold it level. (The touch sticks'
+## accelerator uses this to know how hard to beat to keep a speed.)
+func level_effort_for(mph: float) -> float:
+	var v := maxf(mph * MPH, 1.0)
+	var vg := glide_speed_mph * MPH
+	var vt := top_speed_mph * MPH
+	var drag_k := (G / glide_ratio) / (vg * vg)
+	var cl := (vg / v) * (vg / v)
+	var drag := drag_k * v * v * (0.6 + 0.4 * cl * cl)
+	var lazy_push := lazy_flap_push * G / glide_ratio
+	var cl_top := (vg / vt) * (vg / vt)
+	var full_push := drag_k * vt * vt * (0.6 + 0.4 * cl_top * cl_top)
+	var below_top := clampf(1.0 - (v / vt) * (v / vt), 0.0, 1.0)
+	var per_effort := (full_push - lazy_push) + full_push * acceleration_boost * below_top
+	return (drag - lazy_push) / maxf(per_effort, 0.001)
+
+
 ## Starts a corkscrew to the right (side 1) or left (-1), if he's flying.
 func start_corkscrew(side: int) -> void:
 	if not flying or on_ground or fallen or side == 0 or corkscrew_side != 0:
