@@ -42,6 +42,9 @@ extends Control
 ##               worth). Works whatever he's doing.
 ##   GLIDE button (above the left stick) = hold to stop flapping and glide.
 ##               Otherwise he always flaps - faster the faster he flies.
+##   Holding a button and dragging from it works a stick at the same time:
+##               the glide button the LEFT stick, the breath button the
+##               RIGHT stick (if that stick isn't already in use).
 ##
 ## ON THE GROUND
 ##   RIGHT stick up = run, down = stop, sideways = turn (the pen's slide on
@@ -315,11 +318,21 @@ func _input(event: InputEvent) -> void:
 	var down: bool = p[2]
 	var is_press: bool = p[3]
 	if is_press and down:
-		# A thumb landing: start the stick for that half of the screen, unless
-		# it landed on a button.
-		if _breath.get_global_rect().has_point(pos) or _glide.get_global_rect().has_point(pos) or _on_kept_clear(pos):
+		# A thumb landing: start the stick for that half of the screen. On the
+		# glide button it starts the LEFT stick, and on the breath button the
+		# RIGHT stick, right there under the thumb (the button is held as
+		# well): hold the button and drag to steer with that stick. (A thumb
+		# that stays put doesn't move the stick - see Center Dead Zone.) On
+		# any other button, nothing.
+		var s: _Stick = null
+		if _glide.get_global_rect().has_point(pos):
+			s = _left
+		elif _breath.get_global_rect().has_point(pos):
+			s = _right
+		elif _on_kept_clear(pos):
 			return
-		var s := _left if pos.x < get_viewport_rect().size.x * 0.5 else _right
+		else:
+			s = _left if pos.x < get_viewport_rect().size.x * 0.5 else _right
 		if s.finger == -99:
 			s.start(finger, pos)
 			queue_redraw()
