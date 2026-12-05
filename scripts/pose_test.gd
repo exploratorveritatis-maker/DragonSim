@@ -213,6 +213,17 @@ func _key_axes(left: Key, right: Key, fwd: Key, back: Key) -> Vector3:
 
 
 ## A note on the readout for a few seconds after he touches down.
+## The readout's warning about his wings: DROPPING while he drops on purpose
+## (the touch sticks' brake held at a stop - his wings are folded, so they're
+## not flying), otherwise STALL when the air meets his wings too steeply.
+func _stall_note(v: Vector3) -> String:
+	if pen.hover_drop:
+		return "   DROPPING"
+	if absf(flight.angle_of_attack) > flight.stall_angle and v.length() > 5.0:
+		return "   STALL"
+	return ""
+
+
 func _touchdown_note() -> String:
 	if flight.touchdown_age > 3.0:
 		return ""
@@ -241,7 +252,7 @@ func _update_hud() -> void:
 	hud.text = "Heading %03d   Speed %d mph (%+.1f mph/s)   Height %d ft   Climb %+d ft/s   Nose vs path %+d deg   Lean %+d deg   Pitch %+d deg   %s%s" % [
 		int(flight.heading_deg), int(v.length() / 1.46667), flight.speed_change_mph_s, int(flight.position_ft.y - flight.ground_here_ft - flight.hips_above_ground_ft),
 		int(v.y), int(flight.angle_of_attack), int(flight.lean_deg), int(flight.pitch_deg), state,
-		("   STALL" if absf(flight.angle_of_attack) > flight.stall_angle and v.length() > 5.0 else "") + _touchdown_note()]
+		_stall_note(v) + _touchdown_note()]
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

@@ -75,6 +75,10 @@ var tail_turns_level := false
 ## from his wings in the hover stroke (as when the pen is lifted), so he holds
 ## his place instead of flying off along his nose. The pen doesn't use it.
 var hover_hold := false
+## Set by the touch sticks while he's dropping from a hover (brake held at a
+## stop): he stops flapping altogether and falls, instead of his wings
+## beating to slow him. The pen doesn't use it.
+var hover_drop := false
 ## Set by the touch sticks while they're in use: when the sticks are let go
 ## (like lifting the pen), he levels his wings but keeps his nose angle,
 ## instead of bringing his nose back to the horizon too. The pen doesn't use

@@ -76,7 +76,7 @@ func _ready() -> void:
 	await _trace("  left stick touched (tiny nudge) 3 s", Vector2(0.0, 0.05), Vector2.ZERO, 3.0, p0)
 	# Brake held at a stop: sinks.
 	p0 = fl.position_ft
-	await _trace("  brake held 3 s (sink)", Vector2.ZERO, Vector2(0, -1), 3.0, p0)
+	await _trace("  brake held 3 s (drop)", Vector2.ZERO, Vector2(0, -1), 3.0, p0)
 	# Let go: catches the drop, then holds.
 	p0 = fl.position_ft
 	await _trace("  brake let go 4 s (catch, then hold)", Vector2.ZERO, Vector2.ZERO, 4.0, p0)
