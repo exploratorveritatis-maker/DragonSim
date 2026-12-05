@@ -512,6 +512,15 @@ var flying := true
 ## How much of the wings' lift-making drag disappears at the ground (0.5 =
 ## half of it), fading out to none at Ground Effect Height.
 @export_range(0.0, 1.0, 0.05) var ground_effect_drag: float = 0.5
+## How much more his wingbeat lifts at the ground (0.4 = 40% more for the
+## same effort), fading out to none at Ground Effect Height. So hovering or
+## braking just above the ground or a ledge takes less work (his wings beat
+## lazier to hold the same height).
+@export_range(0.0, 2.0, 0.05) var ground_effect_beat: float = 0.4
+## Beside a wall or cliff face (within Ground Effect Height of it), how much
+## of the ground's effect he gets (0.5 = half as much as right above the
+## ground).
+@export_range(0.0, 1.0, 0.05) var wall_effect: float = 0.5
 ## Coming down, his legs start reaching forward for the ground below this
 ## height (feet), fully reached at touchdown.
 @export_range(0.0, 100.0, 1.0) var landing_reach_ft: float = 25.0
@@ -590,6 +599,8 @@ var _cork_push_left := 0.0        # seconds of the outside wing's opening push s
 ## 7 ft is only a starting guess until the first measurement.
 var hips_above_ground_ft := 7.0
 var height_above_ground_ft := 0.0 # feet from his feet to the ground (0 = standing on it)
+var ground_effect := 0.0           # how much of the ground's (and walls') cushion he has now, 0..1
+var wall_distance_ft := INF        # how far the nearest wall or cliff face beside him is (feet; INF = none near)
 var on_ground := false
 var ground_here_ft := 0.0         # height of the ground right under him, feet
 var last_touchdown_fps := 0.0     # how fast he was coming down when he last hit the ground, feet per second
@@ -946,9 +957,27 @@ func _air_forces(f: Frame) -> void:
 	# Ground effect: 0 high up, rising to 1 at the ground (see Landing).
 	height_above_ground_ft = maxf(position_ft.y - ground_here_ft - hips_above_ground_ft, 0.0)
 	var ge := 0.0
+	wall_distance_ft = INF
 	if ground_effect_height_ft > 0.0 and not on_ground:
 		ge = clampf(1.0 - height_above_ground_ft / ground_effect_height_ft, 0.0, 1.0)
 		ge *= ge
+		# Walls and cliff faces beside him: rock rising above his middle
+		# within Ground Effect Height, looked for in 8 directions at two
+		# distances. The nearer, the stronger (Wall Effect times the ground's).
+		if wall_effect > 0.0 and terrain != null and terrain.has_terrain():
+			var reach := ground_effect_height_ft
+			for k in 8:
+				var a := k * PI / 4.0
+				for d: float in [reach * 0.4, reach]:
+					var p := position_ft + Vector3(cos(a), 0.0, sin(a)) * d
+					var rock: float = terrain.height_ft_quick(p.x, p.z)
+					if rock > position_ft.y:
+						wall_distance_ft = minf(wall_distance_ft, d)
+						break
+			if wall_distance_ft < INF:
+				var gw := clampf(1.0 - wall_distance_ft / reach, 0.0, 1.0)
+				ge = maxf(ge, gw * gw * wall_effect + 0.25 * wall_effect)
+	ground_effect = ge
 	# Coming down near the ground, his legs reach for it.
 	var reach := 0.0
 	if landing_reach_ft > 0.0 and not on_ground and velocity.y < 0.0:
@@ -1098,7 +1127,9 @@ func _wingbeat(f: Frame) -> void:
 		elif effort > 0.0:
 			var climb := pow(effort, hover_climb_curve) * hover_climb_speed_fps
 			extra = _vertical_air(climb, swing, f.body_up, f.body_fwd, f.drag_k, f.drag_shape, f.lift_shape)
-		var up_push := maxf(carry + extra * _slow_beat, 0.0)
+		# (Near the ground or a wall, the same beat lifts more: see Ground
+		# Effect Beat.)
+		var up_push := maxf(carry + extra * _slow_beat, 0.0) * (1.0 + ground_effect_beat * ground_effect)
 		# Which way the lifting push points:
 		#   - the hover stroke (hanging): the way his wings point, his body's
 		#     "up" - straight up when he's level, up-and-back leaning back
