@@ -1,3 +1,7 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+
+# The plateau trial land is generated on each machine on its first run (and
+# whenever its settings change), so it is not kept in git.
+terrain_trial_data/

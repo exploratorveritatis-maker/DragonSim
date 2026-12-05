@@ -37,6 +37,13 @@ var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
 var pen               # a PenControls (see scripts/pen_controls.gd)
 var slide_field       # a PenField (see scripts/pen_field.gd)
 var tilt_field        # a PenField
+## Which land to fly over: the original test hills, or the plateau trial
+## (the cracked plateau, canyon, valley and lake - see trial_land.gd).
+@export_enum("Test hills", "Plateau trial") var land: int = 0
+## On the plateau trial, how high above the rim he starts (feet). He starts
+## at the head of the main crack, facing down the canyon.
+@export_range(10.0, 3000.0, 10.0) var trial_start_height_ft: float = 120.0
+
 var pen_label: Label
 var breath: DragonBreath
 var cam: OrbitCamera
@@ -78,6 +85,8 @@ func _ready() -> void:
 	flight.rig = rig
 	flight.pen = pen
 	flight.terrain = world_terrain
+	if land == 1:
+		flight.start_height_ft = trial_start_height_ft
 	add_child(flight)
 	# The wind, the streaks that show its rising and sinking currents, and the
 	# lines that show his speed. (The wind itself is the arrow beside the
@@ -369,6 +378,7 @@ func _make_world() -> void:
 	# The land: hills and mountains (Terrain3D), about 5 miles across.
 	world_terrain = WorldTerrainScript.new()
 	world_terrain.name = "WorldTerrain"
+	world_terrain.land_kind = land
 	add_child(world_terrain)
 	world_terrain.build(null)
 	# Beyond the land: a huge checkered plane (each square 100 ft) so speed
@@ -407,7 +417,9 @@ void fragment() {
 		var pmat := StandardMaterial3D.new()
 		pmat.albedo_color = col
 		pillar_mats.append(pmat)
-	for i in 80:
+	# (The coloured landmark pillars are only for the test hills; the plateau
+	# trial has its own landmarks.)
+	for i in (80 if land == 0 else 0):
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		var h := rng.randf_range(150.0, 600.0)
