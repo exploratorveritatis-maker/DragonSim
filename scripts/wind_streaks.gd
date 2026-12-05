@@ -8,8 +8,9 @@ extends Node3D
 ## about the same size on screen as the near ones. The
 ## ordinary wind isn't shown here (that's the arrow beside the attitude dial);
 ## only air moving up or down faster than Show From Fps gets a streak.
-## Each streak points the way the air moves there, stretched longer the
-## faster it moves, and is colour coded:
+## Each streak is a soft, wispy comet: faint and thin at its tail, fuller
+## and brighter toward its head, which points the way the air is moving.
+## It's stretched longer the faster the air moves, and colour coded:
 ##   RISING air:  green (gentle)  ->  yellow  ->  orange-red (strong)
 ##   SINKING air: light blue (gentle)  ->  purple (strong)
 ## (the speeds for each colour are the Colour settings below).
@@ -33,16 +34,17 @@ const MPH := 1.46667   # feet per second in one mile per hour
 @export_range(100.0, 8000.0, 50.0) var far_spread_ft: float = 2500.0
 ## Each streak's length: the distance the air moves in this many seconds.
 ## Higher = longer streaks.
-@export_range(0.02, 2.0, 0.01) var length_seconds: float = 0.25
+@export_range(0.02, 2.0, 0.01) var length_seconds: float = 0.6
 ## The shortest a streak gets, even in still air (feet), so calm air still
 ## shows (as short blue dashes).
 @export_range(0.0, 20.0, 0.1) var min_length_ft: float = 2.0
-## How thick the streaks are (feet).
-@export_range(0.02, 2.0, 0.01) var thickness_ft: float = 0.15
+## How wide the streaks are at their heads (feet). Their edges are soft and
+## they narrow toward the tail, so they look thinner than this.
+@export_range(0.02, 2.0, 0.01) var thickness_ft: float = 0.45
 ## How long each streak lives before it fades and a new one appears (seconds).
 @export_range(0.3, 10.0, 0.1) var life_seconds: float = 2.5
 ## How see-through the streaks are at their brightest (0 = invisible, 1 = solid).
-@export_range(0.0, 1.0, 0.05) var opacity: float = 0.6
+@export_range(0.0, 1.0, 0.05) var opacity: float = 0.55
 
 ## Only air rising or sinking faster than this (feet per second) gets a
 ## streak. Lower = gentler currents show too (and more streaks overall).
@@ -75,21 +77,25 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
-	var box := BoxMesh.new()
-	box.size = Vector3(1.0, 1.0, 1.0)   # (scaled per streak)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.vertex_color_use_as_albedo = true
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	box.material = mat
+	# Each streak is a flat strip that turns to face the camera along its
+	# length (in the shader below), soft-edged, fading in from the tail and
+	# brightest just behind its head.
+	var strip := QuadMesh.new()
+	strip.size = Vector2(1.0, 1.0)   # (stretched per streak)
+	var mat := ShaderMaterial.new()
+	mat.shader = _strip_shader()
+	strip.material = mat
 	_mm.transform_format = MultiMesh.TRANSFORM_3D
 	_mm.use_colors = true
-	_mm.mesh = box
+	_mm.mesh = strip
 	_mm.instance_count = count
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = _mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# (The shader moves the strips' corners itself, so Godot's own guess of
+	# where they are would be wrong: never skip drawing them for being "off
+	# screen" - the shader is cheap.)
+	mmi.custom_aabb = AABB(Vector3(-100000, -100000, -100000), Vector3(200000, 200000, 200000))
 	add_child(mmi)
 	_pos.resize(count)
 	_age.resize(count)
@@ -154,6 +160,43 @@ func _process(delta: float) -> void:
 		var c := _colour(w_ft.y)
 		c.a = opacity * fade
 		_mm.set_instance_color(i, c)
+
+
+## The strips' shader. Each streak's own placement (its transform) holds its
+## middle, its direction and length (along its Z), and its head width (its
+## X). The strip is laid along that direction and turned about it to face
+## the camera; "along" runs 0 at the tail to 1 at the head.
+func _strip_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, skip_vertex_transform, shadows_disabled;
+varying float along;
+varying float across;
+void vertex() {
+	vec3 center = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	vec3 axis = -(MODEL_MATRIX * vec4(0.0, 0.0, 1.0, 0.0)).xyz;
+	float width = length((MODEL_MATRIX * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
+	vec3 to_cam = INV_VIEW_MATRIX[3].xyz - center;
+	vec3 side = cross(axis, to_cam);
+	side = length(side) > 0.000001 ? normalize(side) : vec3(1.0, 0.0, 0.0);
+	along = VERTEX.y + 0.5;
+	across = VERTEX.x * 2.0;
+	// Narrow at the tail, full width near the head.
+	float taper = mix(0.15, 1.0, smoothstep(0.0, 0.85, along));
+	vec3 world = center + axis * VERTEX.y + side * VERTEX.x * width * taper;
+	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
+}
+void fragment() {
+	// Fades in from the tail, brightest just behind the head, then a quick
+	// soft fade at the very tip; soft edges side to side.
+	float a = smoothstep(0.0, 0.85, along) * (1.0 - smoothstep(0.9, 1.0, along));
+	a *= 1.0 - smoothstep(0.2, 1.0, abs(across));
+	ALBEDO = mix(COLOR.rgb, vec3(1.0), smoothstep(0.7, 0.92, along) * 0.35);
+	ALPHA = COLOR.a * a;
+}
+"""
+	return sh
 
 
 ## Rising: green -> yellow -> orange-red; sinking: light blue -> purple.
