@@ -35,17 +35,37 @@ func _ready() -> void:
 	# round with his nose.
 	await _hold(Vector2.ZERO, Vector2(1, 0), 1.5)
 	_shot("fx_yaw")
-	# Check every showing line's long axis lines up with his nose.
-	var worst := 0.0
-	var shown := 0
-	for i in game.speed_lines.count:
-		if game.speed_lines._live[i] == 1:
-			var b: Basis = game.speed_lines._mm.get_instance_transform(i).basis
-			# (A line has no front or back, so pointing exactly backwards counts as lined up.)
-			var off := rad_to_deg(b.z.normalized().angle_to(fl.nose_dir))
-			worst = maxf(worst, minf(off, 180.0 - off))
-			shown += 1
-	lines.append("yaw: %d lines; the worst is %.1f deg off his nose; his heading %.0f" % [shown, worst, fl.heading_deg])
+	# Check every showing line's pieces bend the way he's turning: the
+	# piece nearest him should be near his nose's direction, and pieces
+	# further ahead turned further the way he's yawing.
+	var sl = game.speed_lines
+	lines.append("yaw: his nose swinging %.0f deg/s (smoothed, for the curve)" % rad_to_deg(sl._turn.length()))
+	# A hard banked turn (left stick right) for a picture of the curve.
+	await _hold(Vector2(1, 0), Vector2.ZERO, 1.5)
+	_shot("fx_turn")
+	# Over the next second, frame by frame: how fast his nose really swings,
+	# and the rate the lines' curve is using, both averaged.
+	var real := 0.0
+	var used := 0.0
+	var frames := 0
+	var tt := 0.0
+	var last: Vector3 = fl.nose_dir
+	var h_start: float = fl.heading_deg
+	while tt < 1.0:
+		await get_tree().process_frame
+		var dt := minf(get_process_delta_time(), 0.05)
+		tt += dt
+		# (His heading's change, so the wingbeat's little nods of the nose
+		# up and down don't count as turning.)
+		var flat_last := Vector3(last.x, 0.0, last.z).normalized()
+		var flat_now := Vector3(fl.nose_dir.x, 0.0, fl.nose_dir.z).normalized()
+		real += rad_to_deg(flat_last.angle_to(flat_now)) / dt
+		used += rad_to_deg(sl._turn.length())
+		last = fl.nose_dir
+		frames += 1
+	lines.append("turn: heading went from %.0f to %.0f in that second" % [h_start, fl.heading_deg])
+	lines.append("turn: his heading really turning %.0f deg/s on average; lines' curve uses %.0f deg/s on average (%d frames)" % [real / frames, used / frames, frames])
+	await _hold(Vector2.ZERO, Vector2.ZERO, 0.1)
 	lines.append("yaw: heading %.0f, nose vs path %+.0f deg (sideslip)" % [fl.heading_deg, rad_to_deg(fl.nose_dir.signed_angle_to(fl.air_velocity.normalized(), Vector3.UP))])
 	lines.append("fast: airspeed %.0f mph, wind %.0f mph from %s" % [fl.air_velocity.length() / MPH, fl.wind_ft.length() / MPH, game._wind_note()])
 	# Slow (no speed lines), with strong up-and-down gusts for the streaks.
