@@ -1,13 +1,15 @@
 extends Node3D
-## Wind Streaks
+## Wind Streaks (air currents)
 ## ---------------------------------------------------------------------------
-## Shows the moving air: short lines drifting with the wind around the
-## camera, each pointing the way the air moves where it is and stretched
-## longer the faster it moves. They're colour coded by the air's speed:
-##   blue = calm  ->  green  ->  yellow  ->  red = strong
-## (the speeds for each colour are the Colour settings below). They ride the
-## air itself, so flying fast through still air they rush past him, and
-## hovering in a wind they stream by.
+## Shows the air currents you can use or should avoid - air rising or
+## sinking - as short lines drifting with the air around the camera. The
+## ordinary wind isn't shown here (that's the arrow beside the attitude dial);
+## only air moving up or down faster than Show From Fps gets a streak.
+## Each streak points the way the air moves there, stretched longer the
+## faster it moves, and is colour coded:
+##   RISING air:  green (gentle)  ->  yellow  ->  orange-red (strong)
+##   SINKING air: light blue (gentle)  ->  purple (strong)
+## (the speeds for each colour are the Colour settings below).
 ##
 ## Set wind_field (the scene does). Kept light for phones: one mesh drawn
 ## many times (a MultiMesh).
@@ -34,15 +36,20 @@ const MPH := 1.46667   # feet per second in one mile per hour
 ## How see-through the streaks are at their brightest (0 = invisible, 1 = solid).
 @export_range(0.0, 1.0, 0.05) var opacity: float = 0.6
 
-@export_group("Colour (air speed, mph)")
-## Air this slow or slower is blue.
-@export_range(0.0, 100.0, 1.0) var calm_mph: float = 3.0
-## Green at this speed.
-@export_range(0.0, 100.0, 1.0) var breeze_mph: float = 10.0
-## Yellow at this speed.
-@export_range(0.0, 150.0, 1.0) var strong_mph: float = 20.0
-## Air this fast or faster is red.
-@export_range(0.0, 200.0, 1.0) var gale_mph: float = 35.0
+## Only air rising or sinking faster than this (feet per second) gets a
+## streak. Lower = gentler currents show too (and more streaks overall).
+@export_range(0.0, 30.0, 0.5) var show_from_fps: float = 3.0
+## Each frame, how many spots around the camera are tried for a new streak
+## (only spots in a current get one). Higher = currents fill in faster.
+@export_range(1, 200, 1) var tries_per_frame: int = 30
+
+@export_group("Colour (rising or sinking, feet per second)")
+## Rising or sinking this fast is the gentlest colour (green / light blue).
+@export_range(0.0, 50.0, 0.5) var gentle_fps: float = 3.0
+## Rising this fast is yellow (sinking: halfway to purple).
+@export_range(0.0, 50.0, 0.5) var medium_fps: float = 8.0
+## Rising this fast or faster is orange-red (sinking: purple).
+@export_range(0.0, 100.0, 0.5) var strong_fps: float = 15.0
 
 ## The wind (wind_field.gd). Set by the scene.
 var wind_field = null
@@ -84,44 +91,50 @@ func _process(delta: float) -> void:
 		return
 	var center: Vector3 = cam.global_position
 	var spread := spread_ft * FT
+	var tries := tries_per_frame
 	for i in count:
 		_age[i] += delta
 		var p: Vector3 = _pos[i]
-		if _age[i] < 0.0 or _age[i] > _life[i] or p.distance_to(center) > spread * 1.2:
-			# A new streak somewhere around the camera, at a random point in
-			# its life so they don't all fade together.
-			p = center + Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.6, 0.6), _rng.randf_range(-1, 1)) * spread
+		var dead: bool = _age[i] < 0.0 or _age[i] > _life[i] or p.distance_to(center) > spread * 1.2
+		if dead:
+			# Hidden until a spot in a current is found for it.
+			_mm.set_instance_color(i, Color(0, 0, 0, 0))
+			if tries <= 0:
+				continue
+			tries -= 1
+			var q := center + Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.6, 0.6), _rng.randf_range(-1, 1)) * spread
+			if absf(wind_field.wind_at(q / FT).y) < show_from_fps:
+				_age[i] = -1.0
+				continue
+			p = q
 			_life[i] = life_seconds * _rng.randf_range(0.7, 1.3)
-			_age[i] = _rng.randf_range(0.0, 0.3) * _life[i]
+			_age[i] = 0.0
 		var w_ft: Vector3 = wind_field.wind_at(p / FT)   # feet per second
 		p += w_ft * FT * delta
 		_pos[i] = p
-		var mph := w_ft.length() / MPH
 		var length := maxf(w_ft.length() * length_seconds, min_length_ft) * FT
-		var dir := w_ft.normalized() if w_ft.length() > 0.01 else Vector3.FORWARD
+		var dir := w_ft.normalized() if w_ft.length() > 0.01 else Vector3.UP
 		var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
 		var b := Basis.looking_at(dir, up).scaled(Vector3(thickness_ft * FT, thickness_ft * FT, length))
 		_mm.set_instance_transform(i, Transform3D(b, p))
-		# Fade in, then out, over its life.
+		# Fade in, then out, over its life - and out early if it drifts out
+		# of the current.
 		var t := _age[i] / maxf(_life[i], 0.001)
 		var fade := clampf(minf(t, 1.0 - t) * 5.0, 0.0, 1.0)
-		var c := _colour(mph)
+		fade *= clampf(absf(w_ft.y) / maxf(show_from_fps, 0.1), 0.0, 1.0)
+		var c := _colour(w_ft.y)
 		c.a = opacity * fade
 		_mm.set_instance_color(i, c)
 
 
-## Blue (calm) -> green -> yellow -> red (strong), by air speed.
-func _colour(mph: float) -> Color:
-	var blue := Color(0.35, 0.6, 1.0)
+## Rising: green -> yellow -> orange-red; sinking: light blue -> purple.
+func _colour(rise_fps: float) -> Color:
+	var s := absf(rise_fps)
+	if rise_fps < 0.0:
+		return Color(0.55, 0.8, 1.0).lerp(Color(0.65, 0.3, 1.0), clampf((s - gentle_fps) / maxf(strong_fps - gentle_fps, 0.1), 0.0, 1.0))
 	var green := Color(0.3, 0.95, 0.45)
 	var yellow := Color(1.0, 0.9, 0.25)
-	var red := Color(1.0, 0.3, 0.25)
-	if mph <= calm_mph:
-		return blue
-	if mph < breeze_mph:
-		return blue.lerp(green, (mph - calm_mph) / maxf(breeze_mph - calm_mph, 0.1))
-	if mph < strong_mph:
-		return green.lerp(yellow, (mph - breeze_mph) / maxf(strong_mph - breeze_mph, 0.1))
-	if mph < gale_mph:
-		return yellow.lerp(red, (mph - strong_mph) / maxf(gale_mph - strong_mph, 0.1))
-	return red
+	var red := Color(1.0, 0.4, 0.2)
+	if s < medium_fps:
+		return green.lerp(yellow, clampf((s - gentle_fps) / maxf(medium_fps - gentle_fps, 0.1), 0.0, 1.0))
+	return yellow.lerp(red, clampf((s - medium_fps) / maxf(strong_fps - medium_fps, 0.1), 0.0, 1.0))

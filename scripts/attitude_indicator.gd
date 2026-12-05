@@ -16,6 +16,11 @@ extends Control
 ##     sits from the top mark is how far he's banked.
 ##   - Beside it, the same in numbers: NOSE (up / down) and BANK (left /
 ##     right), green when close to level.
+##   - To its left, the WIND: an arrow showing which way the wind blows as
+##     seen from above, turned to his heading (arrow pointing up = blowing the
+##     way he faces, a tailwind; pointing down = into his face, a headwind),
+##     with its speed under it. Coloured by strength: blue (calm), green,
+##     yellow, red (strong). No arrow in still air.
 ##
 ## It only reads the flight (flight.gd); nothing here changes how he flies.
 ## ---------------------------------------------------------------------------
@@ -35,6 +40,16 @@ var flight = null
 @export_range(0.0, 20.0, 0.5) var level_band_degrees: float = 3.0
 ## How see-through the dial is (1 = solid).
 @export_range(0.1, 1.0, 0.05) var opacity: float = 0.85
+## The wind arrow's ring size, as a share of the dial's size.
+@export_range(0.3, 1.5, 0.05) var wind_size: float = 0.7
+## Wind slower than this (mph) shows as calm: no arrow.
+@export_range(0.0, 10.0, 0.5) var wind_calm_mph: float = 1.0
+## The wind arrow's colours: green at this speed (mph) ...
+@export_range(0.0, 100.0, 1.0) var wind_breeze_mph: float = 8.0
+## ... yellow at this speed ...
+@export_range(0.0, 100.0, 1.0) var wind_strong_mph: float = 18.0
+## ... and red at this speed and faster.
+@export_range(0.0, 150.0, 1.0) var wind_gale_mph: float = 30.0
 
 const SKY := Color(0.27, 0.52, 0.86)
 const GROUND := Color(0.52, 0.34, 0.18)
@@ -53,8 +68,9 @@ func _place() -> void:
 	anchor_right = 0.5
 	anchor_top = 0.0
 	anchor_bottom = 0.0
-	# The dial on the left, the numbers to its right; centered as a pair.
-	var w := dial_size + 8.0 + _text_width()
+	# The wind arrow on the left, the dial, then the numbers; centered as a
+	# group.
+	var w := _wind_w() + dial_size + 8.0 + _text_width()
 	offset_left = -w * 0.5
 	offset_right = w * 0.5
 	offset_top = top_gap
@@ -71,8 +87,9 @@ func _draw() -> void:
 		return
 	var pitch: float = flight.pitch_deg
 	var lean: float = flight.lean_deg
+	_draw_wind()
 	var r := dial_size * 0.5
-	var c := Vector2(r, r)
+	var c := Vector2(_wind_w() + r, r)
 	var a := opacity
 	# "Up" on the dial (toward the sky), turned by his bank. Banking right,
 	# the world seems to roll left, so the horizon turns the other way.
@@ -127,9 +144,66 @@ func _draw() -> void:
 	var nose_col := LEVEL_GREEN if absf(pitch) <= level_band_degrees else Color.WHITE
 	var bank_col := LEVEL_GREEN if absf(bank) <= level_band_degrees else (Color(1, 0.45, 0.35) if upside_down else Color.WHITE)
 	var ts := _text_size()
-	var x := dial_size + 8.0
+	var x := _wind_w() + dial_size + 8.0
 	_outlined(font, Vector2(x, r - ts * 0.25), nose_txt, ts, nose_col)
 	_outlined(font, Vector2(x, r + ts * 1.05), bank_txt, ts, bank_col)
+
+
+## Room for the wind arrow (its ring plus a gap).
+func _wind_w() -> float:
+	return dial_size * wind_size + 10.0
+
+
+## The wind arrow, left of the dial.
+func _draw_wind() -> void:
+	var rr := dial_size * wind_size * 0.5
+	var c := Vector2(rr, dial_size * 0.5 - 6.0)
+	var font := ThemeDB.fallback_font
+	draw_circle(c, rr, Color(0, 0, 0, 0.35 * opacity))
+	draw_arc(c, rr, 0, TAU, 40, Color(MARK, 0.6 * opacity), 1.5)
+	var w: Vector3 = flight.wind_ft
+	var flat := Vector2(w.x, w.z)
+	var mph := flat.length() / 1.46667
+	var ts := maxi(int(_text_size() * 0.8), 10)
+	var label_at := Vector2(0, c.y + rr + ts + 2.0)
+	if mph < wind_calm_mph:
+		_outlined(font, label_at, "CALM", ts, Color.WHITE)
+		return
+	# Which way it blows, turned to his heading: up = the way he faces.
+	var fwd: Vector3 = flight.attitude * flight._fwd_flat
+	var ahead := Vector2(fwd.x, fwd.z)
+	if ahead.length() < 0.05:
+		ahead = Vector2(flight._fwd_flat.x, flight._fwd_flat.z)
+	# (Looking down with x and z as the 2D axes, his right-hand side is a
+	# positive turn from his nose; on screen, a positive turn is clockwise -
+	# toward the right when pointing up. So the angle carries straight over.)
+	var a := ahead.normalized().angle_to(flat.normalized())
+	var d := Vector2(0, -1).rotated(a)
+	var side := d.rotated(PI * 0.5)
+	var col := _wind_colour(mph)
+	var tip := c + d * rr * 0.8
+	var tail := c - d * rr * 0.75
+	draw_line(tail, tip - d * rr * 0.25, Color.BLACK, 6.0)
+	draw_line(tail, tip - d * rr * 0.25, col, 4.0)
+	var head := PackedVector2Array([tip, tip - d * rr * 0.42 + side * rr * 0.3, tip - d * rr * 0.42 - side * rr * 0.3])
+	draw_colored_polygon(head, col)
+	draw_polyline(PackedVector2Array([head[0], head[1], head[2], head[0]]), Color.BLACK, 1.5)
+	_outlined(font, label_at, "%d mph" % int(round(mph)), ts, col)
+
+
+## Blue (calm) -> green -> yellow -> red (strong), by wind speed.
+func _wind_colour(mph: float) -> Color:
+	var blue := Color(0.45, 0.7, 1.0)
+	var green := Color(0.35, 1.0, 0.5)
+	var yellow := Color(1.0, 0.92, 0.3)
+	var red := Color(1.0, 0.35, 0.3)
+	if mph < wind_breeze_mph:
+		return blue.lerp(green, clampf((mph - wind_calm_mph) / maxf(wind_breeze_mph - wind_calm_mph, 0.1), 0.0, 1.0))
+	if mph < wind_strong_mph:
+		return green.lerp(yellow, (mph - wind_breeze_mph) / maxf(wind_strong_mph - wind_breeze_mph, 0.1))
+	if mph < wind_gale_mph:
+		return yellow.lerp(red, (mph - wind_strong_mph) / maxf(wind_gale_mph - wind_strong_mph, 0.1))
+	return red
 
 
 ## The numbers' text size, in pixels: it grows with the dial.
