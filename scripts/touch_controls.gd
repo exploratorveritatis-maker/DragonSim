@@ -34,6 +34,8 @@ extends Control
 ##   The brake doesn't lift his nose: it stays where the left stick puts it.
 ##   Let go of everything and he keeps his speed, his nose angle and his
 ##               course, wings level.
+##   Nose steeply down, he tucks his wings for the dive by himself and stops
+##               flapping (see Dive tuck); nose back up, they open again.
 ##   BOTH sticks hard the same way sideways (left = roll, right = yaw) = a
 ##               CORKSCREW that way (see Flight's Corkscrew group). Let both
 ##               come back toward center before the next one.
@@ -211,6 +213,19 @@ var editing := false:
 ## heading, so he eases off before he gets upright instead of swinging past.
 ## Wobbles past upright: raise it; levels out sluggishly: lower it.
 @export_range(0.0, 0.5, 0.01) var level_out_lookahead: float = 0.15
+
+@export_group("Dive tuck")
+## Nose down steeply, he tucks his wings by himself for the dive (less drag,
+## so he dives faster) and stops flapping; as his nose comes back up, they
+## open again. Steeper than this many degrees nose-down, he starts to tuck.
+@export_range(0.0, 80.0, 1.0) var dive_tuck_from_deg: float = 20.0
+## At this many degrees nose-down and steeper, he's tucked as far as Dive
+## Tuck Amount.
+@export_range(1.0, 80.0, 1.0) var dive_tuck_full_deg: float = 45.0
+## How far his wings fold in a full dive (0 = not at all, 1 = fully tucked).
+@export_range(0.0, 1.0, 0.05) var dive_tuck_amount: float = 1.0
+## Tucked more than this (0 to 1), he stops flapping altogether.
+@export_range(0.0, 1.0, 0.05) var dive_stop_flapping_at: float = 0.5
 
 @export_group("Wingbeat speed")
 ## Flying fast, his wings beat faster to match his speed, instead of gliding
@@ -456,6 +471,18 @@ func _process(delta: float) -> void:
 		yaw = r.x
 		if brake > 0.0:
 			slide = Vector2(r.x, -brake)
+		elif not _hovering and flight != null:
+			# Nose down steeply: tuck for the dive (see Dive tuck). Past Dive
+			# Stop Flapping At he stops beating, and the speed he keeps follows
+			# him, so pulling out keeps the speed the dive gave him.
+			var steep := clampf((-flight.pitch_deg - dive_tuck_from_deg) / maxf(dive_tuck_full_deg - dive_tuck_from_deg, 1.0), 0.0, 1.0)
+			var tuck := steep * dive_tuck_amount
+			if tuck > 0.0:
+				slide = Vector2(0.0, tuck)
+				if tuck > dive_stop_flapping_at:
+					pressure = 0.0
+					beat_rate = -1.0
+					_cruise_mph = flight.velocity.length() / 1.46667
 		# Corkscrew: both sticks hard the same way. While it runs, his wings
 		# tuck part way and his outside wing reaches out (the pen's slide,
 		# forward and to the side); Flight flies the spiral itself.
