@@ -242,6 +242,15 @@ func _corners(pos_m: Vector3) -> Array:
 	return hs
 
 
+## What the wind needs to know about water on this land (wind_field.gd
+## reads it once): lakes, and waterfalls (their plunging cold air). Places
+## are (x, z) in feet. The test hills have none.
+func wind_features() -> Dictionary:
+	if trial == null:
+		return {}
+	return trial.wind_features()
+
+
 ## Ground height (feet) at the nearest stored point (about 13 ft apart), no
 ## blending: quicker, for things that only need the land's rough shape (the
 ## wind reading the land). Off the edge of the land it's 0.

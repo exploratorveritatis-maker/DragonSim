@@ -21,7 +21,18 @@ extends Node
 ##          more in narrow, deep ones.
 ##        - Rough air: extra gusts in sinking air behind ridges, and where
 ##          several canyons meet (walls, but more ways out than one canyon).
-##   4. Gusts: blobs of faster, slower and sideways air, carried along by
+##   4. Thermals: columns of rising air over sun-warmed ground - strongest
+##      over flat, open ground and slopes facing the sun, weak on shaded
+##      canyon floors, none over water. Each one builds up, rises for a few
+##      minutes, dies away and later comes back; up high it leans downwind
+##      (the rising air is carried along as it climbs), and a gentle ring of
+##      sinking air surrounds it.
+##   5. Water and falling water (where the land has them - see World
+##      Terrain's wind_features): over a lake the air sinks gently, a breeze
+##      blows off the water onto the shore, and air rises where that breeze
+##      meets the land; under a waterfall a column of cold air plunges down
+##      and spreads out in a gusty rush at the bottom.
+##   6. Gusts: blobs of faster, slower and sideways air, carried along by
 ##      the main wind and changing as they go, with a little up and down.
 ##
 ## The land's shape is read once per patch of ground (about 100 ft square)
@@ -99,6 +110,39 @@ const MPH := 1.46667   # feet per second in one mile per hour
 ## none; 1 = gusts up to twice as strong there).
 @export_range(0.0, 3.0, 0.05) var lee_turbulence: float = 1.0
 
+@export_group("Thermals")
+## Thermals on or off.
+@export var thermals: bool = true
+## How fast the air rises in the middle of a strong thermal (feet per
+## second). Each thermal is somewhere between 60% and 120% of this, less over
+## poorer ground.
+@export_range(0.0, 40.0, 0.5) var thermal_strength_fps: float = 9.0
+## About how far apart thermals are (feet). Each patch this size has at most
+## one, somewhere in it.
+@export_range(500.0, 10000.0, 50.0) var thermal_spacing_ft: float = 2500.0
+## A thermal's core width near the ground (feet, across its middle). It
+## widens a little higher up.
+@export_range(50.0, 2000.0, 10.0) var thermal_width_ft: float = 600.0
+## How high thermals rise above the ground they start from (feet), give or
+## take 30%.
+@export_range(300.0, 10000.0, 50.0) var thermal_top_ft: float = 3000.0
+## How long a thermal lives (seconds): it builds up, rises, and dies away.
+@export_range(10.0, 1800.0, 5.0) var thermal_life_seconds: float = 240.0
+## How long a spot stays quiet between thermals (seconds, give or take half).
+@export_range(0.0, 1800.0, 5.0) var thermal_quiet_seconds: float = 120.0
+## The sun (for which slopes face it). Set by the scene; without it the sun
+## is taken to be high in the south-east-ish sky the scene uses.
+var sun: DirectionalLight3D = null
+
+@export_group("Water and waterfalls")
+## How fast the air sinks over a lake (feet per second; water stays cooler
+## than the land, so the air over it settles).
+@export_range(0.0, 10.0, 0.1) var lake_sink_fps: float = 1.5
+## The breeze blowing off a lake onto its shore, low down (mph).
+@export_range(0.0, 30.0, 0.5) var lake_breeze_mph: float = 5.0
+## How fast the cold air plunges down beside a waterfall (feet per second).
+@export_range(0.0, 60.0, 0.5) var waterfall_downdraft_fps: float = 15.0
+
 @export_group("Shared")
 ## The wind's seed: the same seed and clock gives the same wind for everyone.
 ## (A different seed = differently shaped gusts and drifts.)
@@ -121,6 +165,13 @@ var terrain = null
 # The land's shape, read per patch (see _patch): key = patch -> its numbers.
 const PATCH_FT := 100.0
 var _patches := {}
+
+# Each thermal spot, worked out once: key = spot -> [source x, source z,
+# ground there, how good the ground is for thermals (0..1)].
+var _thermal_spots := {}
+# Lakes and waterfalls from the land (read once).
+var _features := {}
+var _features_read := false
 
 var _wander := FastNoiseLite.new()
 var _gust_x := FastNoiseLite.new()
@@ -259,8 +310,168 @@ func _shape(pos_ft: Vector3, ground: float, full: Vector3, main: Vector3) -> Vec
 		var near_rise := 1.0 if fall_d == INF else (0.0 if rise_d == INF else fall_d / (rise_d + fall_d))
 		up = ridge_lift * full_speed * (lift * near_rise - 0.8 * sheltered * (1.0 - near_rise))
 		rough += sheltered
+	# --- Thermals, lakes and waterfalls.
+	if thermals and thermal_strength_fps > 0.0:
+		up += _thermals_at(pos_ft, full)
+	var water := _water_at(pos_ft, ground)
+	flat += Vector3(water.x, 0.0, water.z)
+	up += water.y
+	rough += water.w
 	last_rough = clampf(rough, 0.0, 1.5)
 	return Vector4(flat.x, main.y + up, flat.z, last_rough)
+
+
+## The rising air from thermals at this point (feet per second; a little
+## negative in the sinking ring round one). Looks at the thermal spots
+## round about.
+func _thermals_at(pos_ft: Vector3, full: Vector3) -> float:
+	var sp := thermal_spacing_ft
+	var cx := floori(pos_ft.x / sp)
+	var cz := floori(pos_ft.z / sp)
+	var flat_wind := Vector2(full.x, full.z)
+	var total := 0.0
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var spot := _thermal_spot(cx + dx, cz + dz)
+			var good: float = spot[3]
+			if good <= 0.02:
+				continue
+			# Its life: building up, rising, dying away, then quiet, over and
+			# over, each spot on its own schedule (from the seed, so it's the
+			# same for everyone).
+			var i := cx + dx
+			var j := cz + dz
+			var life := thermal_life_seconds
+			var period := life + thermal_quiet_seconds * (0.5 + _hash(i, j, 3))
+			var t := fposmod(time_s + _hash(i, j, 4) * period, period)
+			if t >= life:
+				continue
+			var power := pow(sin(PI * t / life), 0.7) * lerpf(0.6, 1.2, _hash(i, j, 5)) * good
+			var above: float = pos_ft.y - spot[2]
+			var top := thermal_top_ft * lerpf(0.7, 1.3, _hash(i, j, 6))
+			if above <= 0.0 or above >= top:
+				continue
+			var w := thermal_strength_fps * power
+			# Up high it's been carried downwind while it rose: the column leans.
+			var lean := flat_wind * minf(above / maxf(w, 1.0), 3000.0 / maxf(flat_wind.length(), 0.01))
+			var c := Vector2(spot[0], spot[1]) + lean
+			var r := thermal_width_ft * 0.5 * (1.0 + 0.5 * above / top)
+			var d := Vector2(pos_ft.x, pos_ft.z).distance_to(c)
+			if d > r * 3.0:
+				continue
+			var core := exp(-pow(d / r, 2.0)) - 0.2 * exp(-pow((d - r * 1.7) / (r * 0.5), 2.0))
+			# (Weak just above the ground, full strength from 150 ft up, fading
+			# out near its top.)
+			var env := smoothstep(0.0, 150.0, above) * (1.0 - smoothstep(top * 0.75, top, above))
+			total += w * core * env
+	return total
+
+
+## A thermal spot (worked out once): where in its patch it starts, the
+## ground's height there, and how good that ground is for thermals - flat,
+## open ground and slopes facing the sun are good; shaded canyon floors poor;
+## water none.
+func _thermal_spot(i: int, j: int) -> PackedFloat32Array:
+	var key := i * 100003 + j
+	if _thermal_spots.has(key):
+		return _thermal_spots[key]
+	var sp := thermal_spacing_ft
+	var x := (i + 0.2 + 0.6 * _hash(i, j, 1)) * sp
+	var z := (j + 0.2 + 0.6 * _hash(i, j, 2)) * sp
+	var good := 0.0
+	var ground := 0.0
+	if terrain != null and terrain.has_terrain():
+		var land := _land_at(x, z)
+		ground = land[0]
+		var normal := Vector3(-land[1], 1.0, -land[2]).normalized()
+		var flatness := 1.0 - smoothstep(0.12, 0.5, Vector2(land[1], land[2]).length())
+		var sunny := clampf(normal.dot(_to_sun()) * 1.15, 0.0, 1.0)
+		good = maxf(flatness * 0.85, sunny * (1.0 - flatness * 0.3))
+		# Deep in a canyon the floor is shaded most of the day.
+		if land[5] > 0.3 and ground < land[6] - 200.0:
+			good *= 0.3
+		if _over_water(x, z):
+			good = 0.0
+	else:
+		good = 0.85
+	var v := PackedFloat32Array([x, z, ground, good])
+	_thermal_spots[key] = v
+	return v
+
+
+## Which way is up toward the sun.
+func _to_sun() -> Vector3:
+	if sun != null:
+		return sun.global_transform.basis.z.normalized()
+	return Basis.from_euler(Vector3(deg_to_rad(-50.0), deg_to_rad(30.0), 0.0)).z.normalized()
+
+
+## A number from 0 to 1 that's always the same for the same spot and kind
+## (and Wind Seed), for placing and timing thermals.
+func _hash(i: int, j: int, k: int) -> float:
+	return fposmod(sin(i * 12.9898 + j * 78.233 + k * 37.719 + wind_seed * 0.6180339) * 43758.5453, 1.0)
+
+
+## The lakes and waterfalls from the land, read once (World Terrain's
+## wind_features): {"water": [{center, radius_ft, level_ft}],
+## "downdrafts": [{center, top_ft, bottom_ft, radius_ft}]} - centres are
+## Vector2 (x, z) in feet.
+func _land_features() -> Dictionary:
+	if not _features_read:
+		_features_read = true
+		if terrain != null and terrain.has_method("wind_features"):
+			_features = terrain.wind_features()
+	return _features
+
+
+func _over_water(x: float, z: float) -> bool:
+	for lake in _land_features().get("water", []):
+		if Vector2(x, z).distance_to(lake.center) < lake.radius_ft:
+			return true
+	return false
+
+
+## What lakes and waterfalls do to the air here: x, z = the breeze, y = up
+## or down, w = rough air.
+func _water_at(pos_ft: Vector3, ground: float) -> Vector4:
+	var f := _land_features()
+	if f.is_empty():
+		return Vector4.ZERO
+	var out := Vector4.ZERO
+	var p := Vector2(pos_ft.x, pos_ft.z)
+	for lake in f.get("water", []):
+		var to: Vector2 = p - lake.center
+		var r: float = lake.radius_ft
+		var q := to.length() / r
+		if q > 2.2:
+			continue
+		var above: float = maxf(pos_ft.y - maxf(ground, lake.level_ft), 0.0)
+		# Settling air over the cool water.
+		out.y -= lake_sink_fps * (1.0 - smoothstep(0.7, 1.0, q)) * exp(-above / 800.0)
+		# The breeze off the water, low down, out across the shore.
+		var out_dir := to.normalized() if to.length() > 1.0 else Vector2.ZERO
+		var breeze := lake_breeze_mph * MPH * smoothstep(0.6, 1.0, q) * (1.0 - smoothstep(1.2, 1.9, q)) * exp(-above / 250.0)
+		out.x += out_dir.x * breeze
+		out.z += out_dir.y * breeze
+		# Rising air where the breeze runs into the land beyond the shore.
+		out.y += lake_breeze_mph * MPH * 0.4 * exp(-pow((q - 1.35) / 0.2, 2.0)) * exp(-above / 600.0)
+	for fall in f.get("downdrafts", []):
+		var d := p.distance_to(fall.center)
+		var r: float = fall.radius_ft
+		if d > r * 4.0 or pos_ft.y > fall.top_ft + 100.0:
+			continue
+		var low: float = pos_ft.y - fall.bottom_ft
+		# The plunging column beside the falling water.
+		out.y -= waterfall_downdraft_fps * exp(-pow(d / r, 2.0)) * smoothstep(-20.0, 60.0, low) * (1.0 - smoothstep(fall.top_ft - 50.0, fall.top_ft + 100.0, pos_ft.y))
+		# Spreading out in a gusty rush along the bottom.
+		if low < 200.0 and d > 1.0:
+			var spread := waterfall_downdraft_fps * 0.6 * smoothstep(0.5, 1.2, d / r) * (1.0 - smoothstep(2.0, 4.0, d / r)) * (1.0 - smoothstep(60.0, 200.0, low))
+			var away: Vector2 = (p - fall.center) / d
+			out.x += away.x * spread
+			out.z += away.y * spread
+			out.w += spread / maxf(waterfall_downdraft_fps * 0.6, 0.01)
+		out.w += exp(-pow(d / (r * 1.5), 2.0))
+	return out
 
 
 ## The ground's height near a point (feet), blended from the patches round

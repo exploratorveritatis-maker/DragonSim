@@ -45,6 +45,7 @@ var tilt_field        # a PenField
 @export_range(10.0, 3000.0, 10.0) var trial_start_height_ft: float = 120.0
 
 var pen_label: Label
+var sun_light: DirectionalLight3D
 var breath: DragonBreath
 var cam: OrbitCamera
 var head_cam           # the game camera on a spring arm from his head (head_camera.gd)
@@ -97,6 +98,7 @@ func _ready() -> void:
 	add_child(wind)
 	flight.wind_field = wind
 	wind.focus = rig   # reads the land around him ahead of time
+	wind.sun = sun_light   # thermals favour slopes facing the sun
 	wind_streaks = WindStreaksScript.new()
 	wind_streaks.name = "WindStreaks"
 	wind_streaks.wind_field = wind
@@ -372,6 +374,7 @@ func _make_world() -> void:
 	env.environment = e
 	add_child(env)
 	var sun := DirectionalLight3D.new()
+	sun_light = sun
 	sun.rotation_degrees = Vector3(-50, 30, 0)
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 600.0

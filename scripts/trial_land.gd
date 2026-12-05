@@ -419,6 +419,21 @@ func generate(n: int, sp: float, x0: float, z0: float) -> PackedFloat32Array:
 	return heights
 
 
+## The lake and the waterfall (where the river pours out at the head of the
+## main crack - the cave and the falling water itself aren't built yet, but
+## the cold air plunging beside it is) for the wind, in feet.
+func wind_features() -> Dictionary:
+	var head: Vector2 = cracks[0].pts[0]
+	# (The head wall is behind the river's start, toward the start of the
+	# game: the falling water comes down it.)
+	var wall := head + NE * canyon_width_head_ft * FT * 0.5 * 0.8
+	var floor_ft: float = (rivers[0].water[0] + 1.5) / FT
+	return {
+		"water": [{"center": lake_center / FT, "radius_ft": lake_radius / FT, "level_ft": lake_level / FT}],
+		"downdrafts": [{"center": wall / FT, "top_ft": rim / FT - 100.0, "bottom_ft": floor_ft, "radius_ft": 140.0}],
+	}
+
+
 ## Adds the water: the rivers as ribbons on their channels, and the lake.
 func make_water(parent: Node3D) -> void:
 	var mat := StandardMaterial3D.new()
