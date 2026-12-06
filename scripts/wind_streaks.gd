@@ -34,17 +34,17 @@ const MPH := 1.46667   # feet per second in one mile per hour
 @export_range(100.0, 8000.0, 50.0) var far_spread_ft: float = 2500.0
 ## Each streak's length: the distance the air moves in this many seconds.
 ## Higher = longer streaks.
-@export_range(0.02, 2.0, 0.01) var length_seconds: float = 0.6
+@export_range(0.02, 10.0, 0.05) var length_seconds: float = 3.0
 ## The shortest a streak gets, even in still air (feet), so calm air still
 ## shows (as short blue dashes).
-@export_range(0.0, 20.0, 0.1) var min_length_ft: float = 2.0
+@export_range(0.0, 100.0, 0.5) var min_length_ft: float = 12.0
 ## How wide the streaks are at their heads (feet). Their edges are soft and
 ## they narrow toward the tail, so they look thinner than this.
-@export_range(0.02, 2.0, 0.01) var thickness_ft: float = 0.45
+@export_range(0.02, 4.0, 0.01) var thickness_ft: float = 0.6
 ## How long each streak lives before it fades and a new one appears (seconds).
 @export_range(0.3, 10.0, 0.1) var life_seconds: float = 2.5
 ## How see-through the streaks are at their brightest (0 = invisible, 1 = solid).
-@export_range(0.0, 1.0, 0.05) var opacity: float = 0.55
+@export_range(0.0, 1.0, 0.05) var opacity: float = 0.65
 
 ## Only air rising or sinking faster than this (feet per second) gets a
 ## streak. Lower = gentler currents show too (and more streaks overall).
