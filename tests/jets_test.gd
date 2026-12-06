@@ -92,6 +92,7 @@ func _ready() -> void:
 	wf.wind_mph = 15.0
 	wf.wind_from_deg = 45.0
 	wf.thermals = true
+	wf.roll_angle = NAN   # (the rolls turn slowly: line them up with the new wind at once)
 	var lanes: Dictionary = wf.roll_lanes()
 	var row := "3. Rolls in 15 mph (strength %.2f): rising air (ft/s) 1100 ft above the ground, across the lanes every 625 ft:" % lanes.get("strength", 0.0)
 	var low: Vector2 = C + TL.EAST * (R + 9000.0)

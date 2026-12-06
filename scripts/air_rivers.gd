@@ -149,6 +149,7 @@ var _old_lane_nodes: Array = []
 var _lane_queue: Array = []
 var _lanes_key := Vector3.INF
 var _lanes_center := Vector2(INF, INF)
+var _lanes_angle := 0.0   # the rolls' angle when the lane tunnels were built
 var _devil_nodes := {}
 var _materials: Array = []
 var _frame_no := 0
@@ -463,18 +464,28 @@ func _update_lanes(eye: Vector3) -> void:
 		_old_lane_nodes.clear()
 		_lanes_key = Vector3.INF
 		return
-	var way: Vector2 = lanes.way
-	var key := Vector3(snappedf(atan2(way.y, way.x), deg_to_rad(3.0)), snappedf(lanes.strength, 0.1), 0.0)
+	# Between rebuilds, the tunnels are turned smoothly round the lanes'
+	# anchor to follow the rolls as they slowly swing with the wind.
+	var anchor: Vector2 = lanes.anchor
+	var turned: float = angle_difference(_lanes_angle, float(lanes.angle))
+	var spin := Transform3D(Basis(Vector3.UP, -turned), Vector3.ZERO)
+	var pivot := Vector3(anchor.x, 0.0, anchor.y) * FT
+	var swing := Transform3D(Basis(), pivot) * spin * Transform3D(Basis(), -pivot)
+	for n in _lane_nodes:
+		n.transform = swing
+	var key := Vector3(0.0, snappedf(lanes.strength, 0.1), 0.0)
 	var moved := Vector2(eye.x, eye.z).distance_to(_lanes_center) > lane_reach_ft * 0.3
-	if key == _lanes_key and not moved:
+	if key == _lanes_key and not moved and absf(turned) < deg_to_rad(4.0):
 		return
 	_make_materials()
 	_lanes_key = key
 	_lanes_center = Vector2(eye.x, eye.z)
+	_lanes_angle = float(lanes.angle)
 	_old_lane_nodes.append_array(_lane_nodes)
 	_lane_nodes.clear()
 	var gap: float = lanes.spacing
-	var here := Vector2(eye.x, eye.z)
+	var way: Vector2 = lanes.way
+	var here := Vector2(eye.x, eye.z) - anchor
 	var y_eye := here.dot(lanes.across)
 	var nearest := roundi((y_eye - float(lanes.first)) / gap)
 	# Nearest lanes first.
@@ -492,15 +503,21 @@ func _lane_tube(job: Dictionary) -> MeshInstance3D:
 	var depth: float = lanes.depth
 	var y: float = job.y
 	var a_eye: float = job.along
+	var anchor: Vector2 = lanes.anchor
 	var rings: Array = []
+	# (Rings at fixed places along the lane - whole multiples of 250 ft from
+	# the anchor - so a rebuilt tunnel has the same shape where it overlaps
+	# the old one, and nothing jumps.)
+	var from := snappedf(a_eye - lane_reach_ft, 250.0)
 	var steps := int(lane_reach_ft * 2.0 / 250.0)
 	for k in steps + 1:
-		var a := -lane_reach_ft + k * 250.0
-		var p := across * y + way * (a_eye + a)
+		var along := from + k * 250.0
+		var a := along - a_eye
+		var p := anchor + across * y + way * along
 		var ground: float = wind_field._ground_near(p.x, p.y)
 		var wet: bool = wind_field._over_water(p.x, p.y) or ground > wind_field.roll_ground_limit()
 		var ends := 1.0 - smoothstep(0.6, 1.0, absf(a) / lane_reach_ft)
-		rings.append({"mid": Vector3(p.x, ground + depth * 0.5, p.y), "side": Vector3(across.x, 0.0, across.y), "up": Vector3.UP, "hw": gap * 0.12, "hh": depth * 0.3, "along": a_eye + a, "mph": 5.0, "alpha": 0.0 if wet else float(lanes.strength) * ends})
+		rings.append({"mid": Vector3(p.x, ground + depth * 0.5, p.y), "side": Vector3(across.x, 0.0, across.y), "up": Vector3.UP, "hw": gap * 0.12, "hh": depth * 0.3, "along": along, "mph": 5.0, "alpha": 0.0 if wet else float(lanes.strength) * ends})
 	return _tube_from(rings, _lane_mat, false, 16)
 
 

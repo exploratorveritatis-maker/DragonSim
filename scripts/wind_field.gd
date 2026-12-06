@@ -223,6 +223,11 @@ var sun: DirectionalLight3D = null
 ## How strongly the thermals line up along the rising lanes (0 = not at all;
 ## 1 = much stronger in the rising lanes, weak in the sinking ones).
 @export_range(0.0, 1.0, 0.05) var thermal_streets: float = 0.8
+## Rolls are big and slow: they turn to follow the wind's direction only
+## gradually, over about this long (seconds), and their lanes are laid out
+## from the plateau's middle (the land's middle) - so a wandering wind swings
+## them slowly instead of jerking them sideways.
+@export_range(5.0, 1200.0, 5.0) var roll_turn_seconds: float = 240.0
 ## DUST DEVILS: spinning columns of rising air over hot, flat ground (the
 ## plateau top here), drifting with the wind. Each lives a few minutes,
 ## then dies away; another starts somewhere else. Fly into one and it
@@ -348,7 +353,39 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	time_s += delta
+	_turn_rolls(delta)
 	_warm_up()
+
+
+## The direction the rolls lie along (radians, flat): follows the wind's,
+## slowly (see Roll Turn Seconds).
+var roll_angle := NAN
+
+
+func _turn_rolls(delta: float) -> void:
+	var full := _main_full()
+	var flat := Vector2(full.x, full.z)
+	if flat.length() < 0.01:
+		return
+	var target := atan2(flat.y, flat.x)
+	if is_nan(roll_angle):
+		roll_angle = target
+	else:
+		roll_angle = lerp_angle(roll_angle, target, 1.0 - exp(-minf(delta, 0.05) / roll_turn_seconds))
+
+
+## The rolls' way (flat, unit) and the point their lanes are laid out from
+## (feet).
+func _roll_way() -> Vector2:
+	if is_nan(roll_angle):
+		var full := _main_full()
+		roll_angle = atan2(full.z, full.x)
+	return Vector2.from_angle(roll_angle)
+
+
+func _roll_anchor() -> Vector2:
+	var pl: Dictionary = _land_features().get("plateau", {})
+	return pl.center if not pl.is_empty() else Vector2.ZERO
 
 
 ## Reads the land's patches around the focus in advance, nearest first, for
@@ -997,9 +1034,9 @@ func _rolls_at(pos_ft: Vector3, ground: float, full: Vector3) -> Vector3:
 	var h := pos_ft.y - ground
 	if h <= 0.0 or h >= roll_depth_ft or ground > roll_ground_limit() or _over_water(pos_ft.x, pos_ft.z):
 		return Vector3.ZERO
-	var w := Vector2(full.x, full.z).normalized()
+	var w := _roll_way()
 	var across := Vector2(-w.y, w.x)
-	var y := Vector2(pos_ft.x, pos_ft.z).dot(across)
+	var y := (Vector2(pos_ft.x, pos_ft.z) - _roll_anchor()).dot(across)
 	var ky := TAU * y / roll_spacing_ft
 	var mz := PI * h / roll_depth_ft
 	var A := roll_lift_fps * k
@@ -1025,15 +1062,16 @@ func _roll_strength(full: Vector3) -> float:
 
 
 ## Where the rolls' rising lanes are, for drawing them: the way they run
-## (flat), the way across, how far apart, and how far across the first one's
-## middle is from the world's middle (feet). Empty when there are none.
+## (flat, and as an angle), the way across, the point they're laid out from,
+## how far apart, and how far across from that point the first one's middle
+## is (feet). Empty when there are none.
 func roll_lanes() -> Dictionary:
 	var full := _main_full()
 	var k := _roll_strength(full)
 	if k <= 0.0 or not enabled:
 		return {}
-	var w := Vector2(full.x, full.z).normalized()
-	return {"way": w, "across": Vector2(-w.y, w.x), "spacing": roll_spacing_ft, "first": roll_spacing_ft * 0.25, "depth": roll_depth_ft, "strength": k}
+	var w := _roll_way()
+	return {"way": w, "angle": roll_angle, "across": Vector2(-w.y, w.x), "anchor": _roll_anchor(), "spacing": roll_spacing_ft, "first": roll_spacing_ft * 0.25, "depth": roll_depth_ft, "strength": k}
 
 
 ## Thermal streets: how much stronger (or weaker) a thermal at this spot is,
@@ -1042,8 +1080,8 @@ func _street_factor(spot: Vector2, full: Vector3) -> float:
 	var k := _roll_strength(full) * thermal_streets
 	if k <= 0.0:
 		return 1.0
-	var w := Vector2(full.x, full.z).normalized()
-	var y := spot.dot(Vector2(-w.y, w.x))
+	var w := _roll_way()
+	var y := (spot - _roll_anchor()).dot(Vector2(-w.y, w.x))
 	return lerpf(1.0, 0.3 + 1.2 * maxf(sin(TAU * y / roll_spacing_ft), 0.0), k)
 
 
