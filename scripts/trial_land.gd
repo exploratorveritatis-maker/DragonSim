@@ -35,7 +35,7 @@ extends Node
 
 const FT := 0.3048
 ## Bump this when the generator's code changes, so saved land is rebuilt.
-const VERSION := 6
+const VERSION := 7
 
 # Compass directions on the ground (x, z). The dragon starts facing +z, and
 # that's southwest.
@@ -66,6 +66,37 @@ const WEST := Vector2(-0.70710678, 0.70710678)
 ## Rim to rim where it leaves the plateau (half a mile is 2640 ft).
 @export_range(300.0, 5000.0, 10.0) var canyon_width_exit_ft: float = 2640.0
 
+@export_group("Slots and basins (main crack)")
+## Along the main crack the walls close in and open out by turns: narrow
+## SLOTS, where the air river is squeezed into a fast, tight tunnel, and wide
+## BASINS between them, crowded with spires, where it slows and spreads and
+## racers can overtake (if they find a way through). The head, the hub and
+## the mouth keep their normal width.
+## How many slots.
+@export_range(0, 8, 1) var slot_count: int = 4
+## How wide a slot is, as a share of the canyon's normal width there.
+@export_range(0.15, 1.0, 0.05) var slot_width: float = 0.35
+## How wide a basin is, as a share of the canyon's normal width there.
+@export_range(0.8, 2.0, 0.05) var basin_width: float = 1.15
+## How many extra spires stand in each basin.
+@export_range(0, 8, 1) var basin_spires: int = 3
+
+@export_group("Sky obstacles (stand-in shapes)")
+## Rock islands floating in the air and stone arches, standing in the air's
+## way: they split the currents into fast jets through the gaps between them
+## (the dangerous speed tunnels), with choppy wakes behind. For now they're
+## simple shapes standing in for the real models. You can land on top of
+## them; flying into one hard enough is a crash.
+@export var sky_obstacles := true
+## How many floating islands along the valley (across the air river from the
+## canyon's mouth to the lake), round the plateau's sides (in the corner
+## jets), and high over the land.
+@export_range(0, 20, 1) var valley_islands: int = 6
+@export_range(0, 24, 1) var ring_islands: int = 10
+@export_range(0, 20, 1) var high_islands: int = 6
+## How many stone arches across the valley's air river.
+@export_range(0, 6, 1) var valley_arches: int = 2
+
 @export_group("Air rivers (daytime valley winds)")
 ## On a sunny day the ground warms the air over the land, and air flows UP
 ## the valleys toward the warm high ground, all day - "valley winds". Here
@@ -89,6 +120,11 @@ const WEST := Vector2(-0.70710678, 0.70710678)
 @export_range(0.1, 1.0, 0.05) var valley_wind_width: float = 0.6
 ## Out over the valley and lake (no crack walls): the river's width and
 ## height (feet), and how high its middle is above the ground.
+## Squeezed through a slot, the river speeds up to get the same air through:
+## half the width = this much faster (1 = twice as fast, as water would;
+## 0 = no faster). It's capped at Squeeze Most times its normal speed.
+@export_range(0.0, 1.5, 0.05) var river_squeeze: float = 1.0
+@export_range(1.0, 4.0, 0.05) var squeeze_most: float = 2.0
 @export_range(100.0, 5000.0, 10.0) var open_valley_wind_width_ft: float = 1400.0
 @export_range(50.0, 2000.0, 10.0) var open_valley_wind_thickness_ft: float = 300.0
 @export_range(20.0, 2000.0, 10.0) var open_valley_wind_height_ft: float = 200.0
@@ -195,19 +231,33 @@ func plan() -> void:
 	var ts := _ts(pts)
 	var water_head := rim - canyon_depth_ft * FT - 1.5
 	var water_exit := 10.0
-	var w := PackedFloat32Array()
-	var fl := PackedFloat32Array()
-	for t in ts:
-		w.append(lerpf(w_head, w_exit, t))
-		fl.append(lerpf(water_head, water_exit, t) + 1.5)
-	cracks.append({"pts": pts, "w": w, "floor": fl})
-	var main_pts := pts
-	var main_ts := ts
 	# (Where along the main crack the hub is: the point that IS the hub.)
 	var hub_t := 0.0
 	for i in pts.size():
 		if pts[i] == center:
 			hub_t = ts[i]
+	_hub_t = hub_t
+	_w_head = w_head
+	_w_exit = w_exit
+	# Many points along it (about every 100 ft), so the slots and basins can
+	# be shaped: the width at each is the canyon's normal width there times
+	# the slot or basin share (see Slots and basins).
+	var dense := PackedVector2Array()
+	var w := PackedFloat32Array()
+	var w_open := PackedFloat32Array()
+	var fl := PackedFloat32Array()
+	var count := maxi(int(_length(pts) / (100.0 * FT)), 8)
+	for k in count + 1:
+		var t := float(k) / count
+		dense.append(_along(pts, ts, t)[0])
+		w.append(_canyon_half_width(t))
+		w_open.append(lerpf(w_head, w_exit, t))
+		fl.append(lerpf(water_head, water_exit, t) + 1.5)
+	pts = dense
+	ts = _ts(pts)
+	cracks.append({"pts": pts, "w": w, "floor": fl, "w_open": w_open})
+	var main_pts := pts
+	var main_ts := ts
 	var hub_floor := lerpf(water_head, water_exit, hub_t) + 1.5
 	# --- The impact hub, and a smaller impact east of it.
 	impacts.append({"c": center, "r": hub_radius_ft * FT, "floor": hub_floor, "chip": 1.0})
@@ -253,7 +303,7 @@ func plan() -> void:
 		var at := _along(main_pts, main_ts, t)
 		var p: Vector2 = at[0]
 		var n: Vector2 = at[1]
-		var amp := 0.35 * lerpf(w_head, w_exit, t) * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.9, 1.0, t))
+		var amp := 0.35 * _canyon_half_width(t) * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.9, 1.0, t))
 		canyon_river.append(p + n * amp * sin(TAU * river_swings * t))
 		canyon_water.append(lerpf(water_head, water_exit, t))
 	rivers.append({"pts": canyon_river, "water": canyon_water, "hw": rw})
@@ -283,15 +333,46 @@ func plan() -> void:
 			break
 		if t < 0.15 or t > 0.95 or absf(t - hub_t) < 0.1:
 			continue
+		# (None in the slots: they're for flying fast through.)
+		if _slot_factor(t) < 0.8:
+			continue
 		var at := _along(main_pts, main_ts, t)
 		var side := -signf(sin(TAU * river_swings * t))
-		var wt := lerpf(w_head, w_exit, t)
+		var wt := _canyon_half_width(t)
 		var top_r := _rng.randf_range(spire_top_min_ft, maxf(spire_top_max_ft, spire_top_min_ft)) * FT * 0.5
 		var c: Vector2 = at[0] + at[1] * side * wt * _rng.randf_range(0.4, 0.55)
 		var top_h := rim - _rng.randf_range(spire_below_rim_min_ft, maxf(spire_below_rim_max_ft, spire_below_rim_min_ft)) * FT
 		spires.append({"c": c, "top_r": top_r, "top_h": top_h})
 		placed += 1
+	# --- Extra spires crowding each basin, scattered across it, clear of
+	# the water and of each other.
+	if slot_count > 0:
+		for b in slot_count + 1:
+			var tb := 0.1 + b * 0.8 / slot_count
+			if tb < 0.12 or tb > 0.88 or absf(tb - hub_t) < 0.1:
+				continue
+			for k in basin_spires:
+				for attempt in 12:
+					var t := tb + _rng.randf_range(-0.035, 0.035)
+					var at := _along(main_pts, main_ts, t)
+					var half := _canyon_half_width(t)
+					var across := _rng.randf_range(-0.75, 0.75) * half
+					var water := 0.35 * half * sin(TAU * river_swings * t)
+					var top_r := _rng.randf_range(spire_top_min_ft, maxf(spire_top_max_ft, spire_top_min_ft)) * FT * 0.5
+					if absf(across - water) < river_width_ft * FT * 0.5 + top_r * 1.5 + 15.0:
+						continue
+					var c: Vector2 = at[0] + at[1] * across
+					var clear := true
+					for other in spires:
+						if c.distance_to(other.c) < (top_r + float(other.top_r)) * 1.6 + 30.0:
+							clear = false
+					if not clear:
+						continue
+					var top_h := rim - _rng.randf_range(spire_below_rim_min_ft, maxf(spire_below_rim_max_ft, spire_below_rim_min_ft)) * FT
+					spires.append({"c": c, "top_r": top_r, "top_h": top_h})
+					break
 	mountain_mid = center + NORTH * (radius + mountain_distance_ft * FT)
+	_plan_obstacles(exit_pt)
 
 
 ## Builds the height of every ground point (meters), n by n points spaced sp
@@ -473,6 +554,74 @@ func wind_features() -> Dictionary:
 	}
 
 
+## The main canyon's half width (meters) part way along it (t: 0 at its
+## head, 1 at its mouth): its normal width there, times the slot or basin
+## share.
+func _canyon_half_width(t: float) -> float:
+	return lerpf(_w_head, _w_exit, t) * _slot_factor(t)
+
+
+## The slot or basin share part way along the main canyon (see Slots and
+## basins): 1 at the head, the hub and the mouth; otherwise slots and basins
+## by turns, basins first.
+func _slot_factor(t: float) -> float:
+	if slot_count <= 0:
+		return 1.0
+	var u := clampf((t - 0.1) / 0.8, 0.0, 1.0)
+	var c := 0.5 - 0.5 * cos(TAU * slot_count * u)
+	# (Slots shorter than basins, with fairly quick narrowing.)
+	var f := lerpf(basin_width, slot_width, smoothstep(0.55, 0.92, c))
+	var keep := smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.88, 0.96, t)) * smoothstep(0.05, 0.11, absf(t - _hub_t))
+	return lerpf(1.0, f, keep)
+
+
+var _hub_t := 0.0
+var _w_head := 1.0
+var _w_exit := 1.0
+## The sky obstacles planned (see Sky obstacles): each {"kind": "island",
+## "c": middle (m, flat), "r": top radius (m), "above": how high its
+## underside is above the ground (m), "thick": how thick (m)} or {"kind":
+## "arch", "c", "yaw": the way its span runs (radians), "span": the gap
+## between its legs (m), "high": the gap's height (m), "leg": leg width (m),
+## "lintel": the top beam's thickness (m)}. The game sets them on the land
+## (world_terrain.gd), working out their heights from the ground there.
+var obstacles: Array = []
+
+
+## Plans the sky obstacles (see Sky obstacles).
+func _plan_obstacles(exit_pt: Vector2) -> void:
+	obstacles.clear()
+	if not sky_obstacles:
+		return
+	# Along the valley: across the air river between the canyon's mouth and
+	# the lake, floating at the river's height, side to side by turns, with
+	# arches across the river between them.
+	var lake_side := lake_center + (exit_pt - lake_center).normalized() * lake_radius * 0.2
+	var along := lake_side - exit_pt
+	var way := along.normalized()
+	var side := Vector2(-way.y, way.x)
+	for k in valley_islands:
+		var t := (k + 0.6) / float(valley_islands + 0.2)
+		var c := exit_pt + along * t + side * _rng.randf_range(80.0, 200.0) * (1.0 if k % 2 == 0 else -1.0)
+		obstacles.append({"kind": "island", "c": c, "r": _rng.randf_range(25.0, 55.0), "above": _rng.randf_range(25.0, 70.0), "thick": _rng.randf_range(30.0, 55.0)})
+	for k in valley_arches:
+		var t := (k + 1.0) / float(valley_arches + 1)
+		var c := exit_pt + along * t + side * _rng.randf_range(-40.0, 40.0)
+		obstacles.append({"kind": "arch", "c": c, "yaw": atan2(side.y, side.x), "span": _rng.randf_range(90.0, 140.0), "high": _rng.randf_range(60.0, 90.0), "leg": _rng.randf_range(18.0, 26.0), "lintel": _rng.randf_range(14.0, 22.0)})
+	# Round the plateau's sides, out from the cliffs at about half their
+	# height (in the corner jets, whichever way the wind blows).
+	for k in ring_islands:
+		var a := TAU * (k + _rng.randf_range(-0.2, 0.2)) / maxf(ring_islands, 1)
+		var c := center + Vector2.from_angle(a) * (radius + _rng.randf_range(60.0, 200.0))
+		if c.distance_to(lake_center) < lake_radius + 150.0 or c.distance_to(exit_pt) < 350.0:
+			continue
+		obstacles.append({"kind": "island", "c": c, "r": _rng.randf_range(30.0, 70.0), "above": rim * _rng.randf_range(0.25, 0.6), "thick": _rng.randf_range(35.0, 70.0)})
+	# High over the land, in the lift lanes' way.
+	for k in high_islands:
+		var c := center + Vector2.from_angle(_rng.randf() * TAU) * radius * sqrt(_rng.randf()) * 1.5
+		obstacles.append({"kind": "island", "c": c, "r": _rng.randf_range(50.0, 110.0), "above": _rng.randf_range(150.0, 450.0), "thick": _rng.randf_range(50.0, 100.0)})
+
+
 ## The spires in feet, for the wind.
 func _spires_ft() -> Array:
 	var out: Array = []
@@ -508,9 +657,16 @@ func _air_rivers() -> Array:
 		core.append(ground + open_h)
 		hw.append(open_valley_wind_width_ft * FT * 0.5)
 		hh.append(open_valley_wind_thickness_ft * FT * 0.5)
+	var squeeze := PackedFloat32Array()
+	for k in pts.size():
+		squeeze.append(1.0)
+	var mopen: PackedFloat32Array = main.w_open
 	for i in range(mpts.size() - 1, -1, -1):
 		_river_point(pts, core, hw, hh, mpts[i], mfl[i], mw[i])
-	out.append(_river_dict(pts, core, hw, hh, valley_wind_mph))
+		# (Through a slot it runs faster, through a basin a little slower:
+		# the same air has to get through.)
+		squeeze.append(clampf(pow(mopen[i] / maxf(mw[i], 1.0), river_squeeze), 0.5, squeeze_most))
+	out.append(_river_dict(pts, core, hw, hh, valley_wind_mph, squeeze))
 	# --- The side rivers: from the hub out along the northwest and
 	# south-southwest cracks (cracks 1 and 2).
 	for ci in [1, 2]:
@@ -541,7 +697,7 @@ func _river_point(pts: PackedVector2Array, core: PackedFloat32Array, hw: PackedF
 
 ## One air river, in feet, with its speed easing in over the first tenth of
 ## its length and out over the last tenth.
-func _river_dict(pts: PackedVector2Array, core: PackedFloat32Array, hw: PackedFloat32Array, hh: PackedFloat32Array, mph: float) -> Dictionary:
+func _river_dict(pts: PackedVector2Array, core: PackedFloat32Array, hw: PackedFloat32Array, hh: PackedFloat32Array, mph: float, squeeze: PackedFloat32Array = PackedFloat32Array()) -> Dictionary:
 	var ts := _ts(pts)
 	var ft_pts := PackedVector2Array()
 	var speed := PackedFloat32Array()
@@ -550,7 +706,8 @@ func _river_dict(pts: PackedVector2Array, core: PackedFloat32Array, hw: PackedFl
 		core[i] /= FT
 		hw[i] /= FT
 		hh[i] /= FT
-		speed.append(mph * smoothstep(0.0, 0.1, ts[i]) * (1.0 - smoothstep(0.9, 1.0, ts[i])))
+		var sq := squeeze[i] if i < squeeze.size() else 1.0
+		speed.append(mph * sq * smoothstep(0.0, 0.1, ts[i]) * (1.0 - smoothstep(0.9, 1.0, ts[i])))
 	return {"pts": ft_pts, "core_ft": core, "half_width_ft": hw, "half_height_ft": hh, "speed_mph": speed}
 
 

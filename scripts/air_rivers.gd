@@ -591,7 +591,7 @@ func _devil_tube() -> MeshInstance3D:
 ## Clearance Ft are hardly moved; the change is smooth.
 func _clear_spires(p: Vector3, spires: Array) -> Vector3:
 	for sp in spires:
-		if p.y > float(sp.top_ft) + float(sp.radius_ft) * 0.5:
+		if p.y > float(sp.top_ft) + float(sp.radius_ft) * 0.5 or p.y < float(sp.get("bottom_ft", -INF)) - float(sp.radius_ft) * 0.5:
 			continue
 		var c: Vector2 = sp.center
 		var clear: float = float(sp.radius_ft) + spire_clearance_ft

@@ -549,6 +549,12 @@ var flying := true
 ## much of the bounce is smoothed away right at the ground (1 = all of it),
 ## fading to none at Ground Effect Height. (See Beat Bounce.)
 @export_range(0.0, 1.0, 0.05) var ground_effect_steadies_beat: float = 0.8
+## Sky obstacles (floating islands, arches): how wide he is for bumping into
+## them (feet, from his middle) ...
+@export_range(1.0, 60.0, 0.5) var obstacle_radius_ft: float = 10.0
+## ... and how fast into one (feet per second, straight at its surface) is a
+## crash rather than a bump.
+@export_range(5.0, 200.0, 1.0) var obstacle_crash_fps: float = 35.0
 ## Beside a wall or cliff face (within Ground Effect Height of it), how much
 ## of the ground's effect he gets (0.5 = half as much as right above the
 ## ground).
@@ -1534,6 +1540,10 @@ func _move(f: Frame) -> bool:
 	# Back to his speed over the ground: the air he's in is moving.
 	velocity += wind_ft
 	position_ft += velocity * delta
+	# Sky obstacles (floating islands, arches): bumping into one pushes him
+	# back out and stops his motion into it; hitting one hard is a crash.
+	if not _hit_obstacles():
+		return false
 	# The ground (the terrain's surface under him, or flat ground).
 	var ground_before := ground_here_ft   # (the ground under him last frame)
 	ground_here_ft = _ground_ft(position_ft)
@@ -1559,6 +1569,30 @@ func _move(f: Frame) -> bool:
 	if on_ground and not was_on_ground:
 		_touch_down()
 	_air_time = 0.0 if on_ground else _air_time + delta
+	return true
+
+
+## Bumps him out of any sky obstacle he's flown into (see the land's
+## obstacles). Into one faster than Obstacle Crash Fps is a crash: he falls.
+## Returns false if he crashed.
+func _hit_obstacles() -> bool:
+	if terrain == null or not ("obstacles" in terrain) or terrain.obstacles.is_empty():
+		return true
+	var push: Vector3 = terrain.obstacle_push(position_ft, obstacle_radius_ft)
+	if push == Vector3.ZERO:
+		return true
+	position_ft += push
+	var n := push.normalized()
+	var into := -velocity.dot(n)
+	if into > 0.0:
+		velocity += n * into
+	# (Coming down onto the top is landing, which the ground handles.)
+	if into > obstacle_crash_fps and n.y < 0.7:
+		last_touchdown_fps = into
+		last_landing = "crash"
+		touchdown_age = 0.0
+		_fall()
+		return false
 	return true
 
 
@@ -2047,7 +2081,12 @@ func _lift_coefficient(aoa: float) -> float:
 ## Height of the ground (feet) under a point given in feet.
 func _ground_ft(pos_ft: Vector3) -> float:
 	if terrain != null and terrain.has_terrain():
-		return terrain.height_ft_at(pos_ft)
+		var g: float = terrain.height_ft_at(pos_ft)
+		# (Standing on a sky obstacle - an island's top or an arch - counts
+		# as ground.)
+		if "obstacles" in terrain and not terrain.obstacles.is_empty():
+			g = maxf(g, terrain.obstacle_top_ft(pos_ft + Vector3.DOWN * hips_above_ground_ft))
+		return g
 	return ground_height_ft
 
 

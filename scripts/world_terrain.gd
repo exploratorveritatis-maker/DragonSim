@@ -84,6 +84,13 @@ const TERRAIN_SCENE := "res://scenes/terrain_edit.tscn"
 
 var terrain: Node3D = null   # the Terrain3D node (null if the add-on is missing)
 var trial = null             # the plateau trial's generator (trial_land.gd), when in use
+## The sky obstacles set on the land (see trial_land.gd's Sky obstacles), in
+## feet: islands {"kind": "island", "center" (flat), "radius", "top",
+## "bottom"} (a flat top narrowing to a point underneath, like an upside-down
+## cone) and boxes {"kind": "box", "center" (3D), "half" (half sizes, 3D),
+## "yaw" (radians)} - the legs and top beams of arches. The flight bumps into
+## them and can stand on them; the wind parts round them.
+var obstacles: Array = []
 
 
 ## Builds or loads the land. Call once, after this node is in the scene.
@@ -124,6 +131,7 @@ func build(collision_target: Node3D) -> void:
 	if land_kind == 1:
 		_use_side_projection()
 		trial.make_water(self)
+		_set_obstacles()
 
 
 ## The saved land's region files in a folder.
@@ -248,7 +256,182 @@ func _corners(pos_m: Vector3) -> Array:
 func wind_features() -> Dictionary:
 	if trial == null:
 		return {}
-	return trial.wind_features()
+	var f: Dictionary = trial.wind_features()
+	# The wind parts round the sky obstacles as round the spires: each island
+	# and each arch leg is a post with a bottom and a top.
+	var posts: Array = f.get("spires", []).duplicate()
+	for o in obstacles:
+		if o.kind == "island":
+			posts.append({"center": o.center, "radius_ft": float(o.radius) * 0.85, "top_ft": o.top, "bottom_ft": o.bottom})
+		elif o.get("leg", false):
+			var h: Vector3 = o.half
+			var c3: Vector3 = o.center
+			posts.append({"center": Vector2(c3.x, c3.z), "radius_ft": maxf(h.x, h.z) * 1.1, "top_ft": c3.y + h.y, "bottom_ft": c3.y - h.y})
+	f["spires"] = posts
+	return f
+
+
+## Sets the planned sky obstacles on the land: works out their heights from
+## the ground under them, and builds their stand-in shapes (plain rock-grey
+## cones with grassy tops for islands, boxes for arches).
+func _set_obstacles() -> void:
+	obstacles.clear()
+	var rock := StandardMaterial3D.new()
+	rock.albedo_color = Color(0.47, 0.44, 0.40)
+	rock.roughness = 1.0
+	var grass := StandardMaterial3D.new()
+	grass.albedo_color = Color(0.33, 0.46, 0.22)
+	grass.roughness = 1.0
+	var holder := Node3D.new()
+	holder.name = "SkyObstacles"
+	add_child(holder)
+	for o in trial.obstacles:
+		var c: Vector2 = o.c / FT
+		var ground := height_ft_quick(c.x, c.y)
+		if o.kind == "island":
+			var r: float = o.r / FT
+			var bottom: float = ground + float(o.above) / FT
+			var top: float = bottom + float(o.thick) / FT
+			obstacles.append({"kind": "island", "center": c, "radius": r, "top": top, "bottom": bottom})
+			var cone := CylinderMesh.new()
+			cone.top_radius = r * FT
+			cone.bottom_radius = r * FT * ISLAND_TIP
+			cone.height = (top - bottom) * FT
+			cone.radial_segments = 9
+			cone.rings = 1
+			cone.material = rock
+			var mi := MeshInstance3D.new()
+			mi.mesh = cone
+			mi.position = Vector3(c.x, (top + bottom) * 0.5, c.y) * FT
+			mi.rotation.y = fposmod(c.x * 0.37 + c.y * 0.11, TAU)
+			holder.add_child(mi)
+			_solid(mi, cone.create_convex_shape())
+			var cap := CylinderMesh.new()
+			cap.top_radius = r * FT * 0.97
+			cap.bottom_radius = r * FT * 0.97
+			cap.height = 1.0
+			cap.radial_segments = 9
+			cap.material = grass
+			var ci := MeshInstance3D.new()
+			ci.mesh = cap
+			ci.position = Vector3(c.x * FT, top * FT + 0.4, c.y * FT)
+			ci.rotation.y = mi.rotation.y
+			holder.add_child(ci)
+		else:
+			var yaw: float = o.yaw
+			var across := Vector2.from_angle(yaw)
+			var span: float = o.span / FT
+			var high: float = o.high / FT
+			var leg: float = o.leg / FT
+			var lintel: float = o.lintel / FT
+			# Two legs either side of the gap, and the beam across the top.
+			var parts: Array = []
+			for sgn: float in [-1.0, 1.0]:
+				var lc := c + across * sgn * (span * 0.5 + leg * 0.5)
+				var g := height_ft_quick(lc.x, lc.y)
+				var base := minf(g, ground) - 20.0
+				var leg_top := ground + high + lintel
+				parts.append({"center": Vector3(lc.x, (base + leg_top) * 0.5, lc.y), "half": Vector3(leg * 0.5, (leg_top - base) * 0.5, leg * 0.5), "leg": true})
+			parts.append({"center": Vector3(c.x, ground + high + lintel * 0.5, c.y), "half": Vector3(span * 0.5 + leg, lintel * 0.5, leg * 0.5), "leg": false})
+			for part in parts:
+				var box_o := {"kind": "box", "center": part.center, "half": part.half, "yaw": yaw, "leg": part.leg}
+				obstacles.append(box_o)
+				var bm := BoxMesh.new()
+				bm.size = (part.half as Vector3) * 2.0 * FT
+				bm.material = rock
+				var bi := MeshInstance3D.new()
+				bi.mesh = bm
+				bi.position = (part.center as Vector3) * FT
+				bi.rotation.y = -yaw
+				holder.add_child(bi)
+				var shape := BoxShape3D.new()
+				shape.size = bm.size
+				_solid(bi, shape)
+
+
+## Gives a stand-in shape something solid for physics (his limp body after
+## a crash lands on it rather than falling through).
+func _solid(on: Node3D, shape: Shape3D) -> void:
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	body.add_child(cs)
+	on.add_child(body)
+
+
+## How narrow an island's underside comes to, as a share of its top's width.
+const ISLAND_TIP := 0.15
+
+
+## The top of any sky obstacle he's over (feet), if he's on or above it -
+## for standing on islands and arches. -INF if none.
+func obstacle_top_ft(pos_ft: Vector3) -> float:
+	var best := -INF
+	for o in obstacles:
+		if o.kind == "island":
+			if Vector2(pos_ft.x, pos_ft.z).distance_to(o.center) < float(o.radius) and pos_ft.y > float(o.top) - 25.0:
+				best = maxf(best, o.top)
+		else:
+			var local := _box_local(pos_ft, o)
+			var h: Vector3 = o.half
+			if absf(local.x) < h.x and absf(local.z) < h.z and local.y > h.y - 25.0:
+				var c3: Vector3 = o.center
+				best = maxf(best, c3.y + h.y)
+	return best
+
+
+## If a ball this wide (radius, feet) at this point is inside a sky obstacle,
+## the shortest push (feet) that gets it out; otherwise zero.
+func obstacle_push(pos_ft: Vector3, radius_ft: float) -> Vector3:
+	var push := Vector3.ZERO
+	for o in obstacles:
+		if o.kind == "island":
+			var top: float = o.top
+			var bottom: float = o.bottom
+			if pos_ft.y > top + radius_ft or pos_ft.y < bottom - radius_ft:
+				continue
+			var rel := Vector2(pos_ft.x, pos_ft.z) - (o.center as Vector2)
+			var d := rel.length()
+			var k := clampf((pos_ft.y - bottom) / maxf(top - bottom, 1.0), 0.0, 1.0)
+			var r_here: float = float(o.radius) * lerpf(ISLAND_TIP, 1.0, k)
+			if d > r_here + radius_ft:
+				continue
+			# Out the side, over the top, or down past the underside -
+			# whichever is shortest.
+			var out := r_here + radius_ft - d
+			var up := top + radius_ft - pos_ft.y
+			# (The underside's height at this distance from the middle.)
+			var ks := clampf((d / maxf(float(o.radius), 1.0) - ISLAND_TIP) / (1.0 - ISLAND_TIP), 0.0, 1.0)
+			var down := pos_ft.y - (bottom + ks * (top - bottom)) + radius_ft
+			var dir := rel / d if d > 0.01 else Vector2.RIGHT
+			var best := Vector3(dir.x, 0.0, dir.y) * out
+			if up < best.length():
+				best = Vector3(0.0, up, 0.0)
+			if down < best.length():
+				best = Vector3(0.0, -down, 0.0)
+			push += best
+		else:
+			var local := _box_local(pos_ft, o)
+			var h: Vector3 = (o.half as Vector3) + Vector3.ONE * radius_ft
+			var over := h - local.abs()
+			if over.x <= 0.0 or over.y <= 0.0 or over.z <= 0.0:
+				continue
+			var lp := Vector3.ZERO
+			if over.x <= over.y and over.x <= over.z:
+				lp.x = over.x * signf(local.x)
+			elif over.y <= over.z:
+				lp.y = over.y * signf(local.y)
+			else:
+				lp.z = over.z * signf(local.z)
+			push += Basis(Vector3.UP, -float(o.yaw)) * lp
+	return push
+
+
+## A point (feet) in a box obstacle's own frame: across its span (x), up
+## (y), through it (z), from its middle.
+func _box_local(pos_ft: Vector3, o: Dictionary) -> Vector3:
+	var rel: Vector3 = pos_ft - (o.center as Vector3)
+	return Basis(Vector3.UP, float(o.yaw)) * rel
 
 
 ## Ground height (feet) at the nearest stored point (about 13 ft apart), no

@@ -820,18 +820,27 @@ func _around_spires(pos_ft: Vector3, v: Vector3) -> Vector3:
 		if r > R * (2.0 + 2.0 * wake_length):
 			continue
 		var top: float = sp.top_ft
-		if pos_ft.y > top + R:
+		var bottom: float = sp.get("bottom_ft", -INF)
+		if pos_ft.y > top + R or pos_ft.y < bottom - R:
 			continue
 		var flat := Vector2(v.x, v.z)
 		var U := flat.length()
 		if U < 0.5:
 			continue
 		if r < R:
-			# (Inside the rock.)
-			return Vector3.ZERO
+			if pos_ft.y < top and pos_ft.y > bottom:
+				# (Inside the rock.)
+				return Vector3.ZERO
+			# (Right over a floating island's top or under it: the air passes
+			# over or under, not round the sides, so the sideways parting
+			# below doesn't apply - and would divide by nothing at its middle.)
+			continue
 		# How much of it there is at this height: full below the top,
 		# fading out just above it.
 		var hk := 1.0 - smoothstep(top - R * 0.5, top + R, pos_ft.y)
+		# (A floating island's underside: the air passes under it too.)
+		if not is_inf(bottom):
+			hk *= smoothstep(bottom - R, bottom + R * 0.5, pos_ft.y)
 		var e := flat / U
 		var n := Vector2(-e.y, e.x)
 		var x := rel.dot(e)     # downstream of the spire's middle
