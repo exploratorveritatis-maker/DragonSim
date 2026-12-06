@@ -28,6 +28,7 @@ extends Node3D
 
 const FT := 0.3048
 const MPH := 1.46667
+const TRAIL_POINTS := 6   # points kept along each streak's trail (more = smoother curls, more to draw)
 
 @export_group("How many and where")
 ## How many streaks at once (shared among the rivers in view).
@@ -73,16 +74,22 @@ const MPH := 1.46667
 @export_range(0.2, 0.9, 0.05) var core_size: float = 0.5
 ## How bright the inner tube is, compared with the tunnel.
 @export_range(0.0, 3.0, 0.05) var core_glow: float = 0.8
+## How far a tunnel's wall keeps clear of a spire (feet) as it wraps round
+## it.
+@export_range(0.0, 200.0, 5.0) var spire_clearance_ft: float = 25.0
 ## How far apart the rings the tunnels are built from are (feet; smaller =
 ## smoother bends, more to draw).
-@export_range(10.0, 400.0, 5.0) var ring_spacing_ft: float = 60.0
+@export_range(10.0, 400.0, 5.0) var ring_spacing_ft: float = 40.0
 ## How many sides each ring has.
-@export_range(6, 48, 1) var ring_sides: int = 20
+@export_range(6, 48, 1) var ring_sides: int = 28
 
 @export_group("Movement")
 ## How much faster than the river itself the streaks flow (1 = its true
 ## speed). A little faster reads better from far away.
 @export_range(0.5, 6.0, 0.1) var flow_speedup: float = 2.0
+## Streaks are at full brightness where the river's air moves at least this
+## fast (mph); slower air (its edges, a spire's wake) draws them fainter.
+@export_range(1.0, 60.0, 0.5) var bright_from_mph: float = 14.0
 ## How long one lasts at most (seconds).
 @export_range(1.0, 60.0, 0.5) var life_seconds: float = 10.0
 
@@ -113,6 +120,7 @@ var _lengths: Array = []   # per river: PackedFloat32Array of feet along at each
 var _mesh := ImmediateMesh.new()
 var _tunnel_nodes: Array = []
 var _materials: Array = []
+var _frame_no := 0
 var _inside := 0.0   # how far inside a river the camera is (0..1, smoothed)
 var _rng := RandomNumberGenerator.new()
 
@@ -152,21 +160,32 @@ func _process(delta: float) -> void:
 		for m in _materials:
 			m.set_shader_parameter("dim", lerpf(1.0, inside_glow, _inside))
 	var eye := cam.global_position / FT
+	_frame_no += 1
 	var on: bool = wind_field.enabled and wind_field.air_rivers and wind_field.river_strength > 0.0
-	# --- Move them along their rivers.
+	# --- Move them with the river's air (so they part round spires and
+	# curl through the swirls behind them), leaving a short trail.
 	for i in range(_streaks.size() - 1, -1, -1):
 		var st: Dictionary = _streaks[i]
 		st.age += delta
-		var r: Dictionary = _rivers[st.r]
-		var total: float = _lengths[st.r][_lengths[st.r].size() - 1]
 		if st.fade < 0.0:
-			var f := _frame(st.r, st.s)
-			st.s += f.mph * MPH * wind_field.river_strength * _profile(st.u, st.v) * flow_speedup * delta
-			var pos := _place(f, st.u, st.v)
-			# (Kept for drawing: where it is and which way the river runs.)
+			var pos: Vector3 = st.pos
+			# (The air's flow is looked up every other frame, half the
+			# streaks each frame, to keep them cheap.)
+			var flow: Vector3 = st.get("flow", Vector3.ZERO)
+			if (_frame_no + i) % 2 == 0 or flow == Vector3.ZERO:
+				flow = wind_field.river_flow_at(pos)
+				st.flow = flow
+			var speed := flow.length()
+			st.k = clampf(speed / (bright_from_mph * MPH), 0.15, 1.0)
+			pos += flow * flow_speedup * delta
 			st.pos = pos
-			st.way = Vector3(f.way.x, 0.0, f.way.y)
-			if not on or st.s >= total or st.age > life_seconds or pos.distance_to(eye) > view_ft * 1.2 or f.mph < 0.5:
+			var trail: PackedVector3Array = st.trail
+			if pos.distance_to(trail[trail.size() - 1]) > streak_ft / TRAIL_POINTS:
+				trail.append(pos)
+				if trail.size() > TRAIL_POINTS + 1:
+					trail.remove_at(0)
+				st.trail = trail
+			if not on or speed < 1.0 or st.age > life_seconds or pos.distance_to(eye) > view_ft * 1.2:
 				st.fade = 0.0
 		else:
 			st.fade += delta
@@ -203,7 +222,8 @@ func _process(delta: float) -> void:
 				continue
 			if _place(f, u, v).distance_to(eye) > view_ft:
 				continue
-			_streaks.append({"r": ri, "s": s, "u": u, "v": v, "age": 0.0, "fade": -1.0, "pos": _place(f, u, v), "way": Vector3(f.way.x, 0.0, f.way.y)})
+			var at := _place(f, u, v)
+			_streaks.append({"age": 0.0, "fade": -1.0, "pos": at, "trail": PackedVector3Array([at]), "k": _profile(u, v)})
 	_draw(eye)
 
 
@@ -256,6 +276,7 @@ func _tube(ri: int, size: float, mat: Material) -> MeshInstance3D:
 	var top_mph := 0.1
 	for m in _rivers[ri].speed_mph:
 		top_mph = maxf(top_mph, m)
+	var spires: Array = wind_field._land_features().get("spires", [])
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -272,7 +293,7 @@ func _tube(ri: int, size: float, mat: Material) -> MeshInstance3D:
 		var mph: float = f.mph
 		for j in sides + 1:
 			var a := TAU * j / sides
-			var p := mid + side * cos(a) * hw + Vector3.UP * sin(a) * hh
+			var p := _clear_spires(mid + side * cos(a) * hw + Vector3.UP * sin(a) * hh, spires)
 			verts.append(p * FT)
 			normals.append((side * cos(a) / hw + Vector3.UP * sin(a) / hh).normalized())
 			uvs.append(Vector2(float(j) / sides, s))
@@ -299,6 +320,28 @@ func _tube(ri: int, size: float, mat: Material) -> MeshInstance3D:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	return mi
+
+
+## Moves a point of a tunnel's wall (feet) out of the way of any spire it
+## would pass through, so the tunnel wraps round the rock (and parts round
+## it) instead of going through it. Points already clear of a spire by Spire
+## Clearance Ft are hardly moved; the change is smooth.
+func _clear_spires(p: Vector3, spires: Array) -> Vector3:
+	for sp in spires:
+		if p.y > float(sp.top_ft) + float(sp.radius_ft) * 0.5:
+			continue
+		var c: Vector2 = sp.center
+		var clear: float = float(sp.radius_ft) + spire_clearance_ft
+		var rel := Vector2(p.x, p.z) - c
+		var d := rel.length()
+		var t := clear * 1.4 - d
+		if t <= 0.0:
+			continue
+		var dir := rel / d if d > 0.01 else Vector2.RIGHT
+		var nd := d + t * t / (clear * 1.6)
+		var q := c + dir * nd
+		p = Vector3(q.x, p.y, q.y)
+	return p
 
 
 ## The tunnels' shader: light added to the scene, faint face-on and bright at
@@ -416,25 +459,39 @@ func _draw(eye: Vector3) -> void:
 		var life: float = clampf(st.age / fade_seconds, 0.0, 1.0)
 		if st.fade >= 0.0:
 			life *= 1.0 - st.fade / fade_seconds
-		var k := _profile(st.u, st.v)
+		var k: float = st.k
 		var bright := brightness * life * lerpf(0.15, 1.0, k)
 		if bright < 0.01:
+			continue
+		# Its trail: the last few places it's been, then where it is now,
+		# cut to Streak Ft long (so it curls where the air swirls).
+		var head: Vector3 = st.pos
+		var trail: PackedVector3Array = st.trail
+		var pts: Array[Vector3] = [head]
+		var left := streak_ft
+		for j in range(trail.size() - 1, -1, -1):
+			var q: Vector3 = trail[j]
+			var d := q.distance_to(pts[0])
+			if d < 0.5:
+				continue
+			if d >= left:
+				pts.push_front(pts[0].lerp(q, left / d))
+				break
+			pts.push_front(q)
+			left -= d
+		if pts.size() < 2:
 			continue
 		if not begun:
 			_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 			begun = true
-		# Three points: tail, middle, head (straight back along the river's
-		# way: a streak is short enough that the river's bend doesn't show).
-		var head: Vector3 = st.pos
-		var way: Vector3 = st.way
-		var pts: Array[Vector3] = [head - way * streak_ft, head - way * streak_ft * 0.5, head]
+		var n := pts.size()
 		var prev_l := Vector3.ZERO
 		var prev_r := Vector3.ZERO
 		var prev_c := Color()
-		for j in 3:
+		for j in n:
 			var p := pts[j]
-			var along := j / 2.0
-			var tangent := pts[mini(j + 1, 2)] - pts[maxi(j - 1, 0)]
+			var along := float(j) / float(n - 1)
+			var tangent := pts[mini(j + 1, n - 1)] - pts[maxi(j - 1, 0)]
 			if tangent.length() < 0.001:
 				tangent = Vector3.FORWARD
 			var side := tangent.cross(eye - p)

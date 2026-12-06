@@ -173,6 +173,39 @@ var sun: DirectionalLight3D = null
 ## (1 = as given; 0.5 = half).
 @export_range(0.0, 3.0, 0.05) var river_strength: float = 1.0
 
+@export_group("Around spires")
+## Air meeting a rock spire parts round it, like a river round a bridge
+## pillar:
+##   - in front it piles up and slows, and some of it turns down the face
+##     (Front Downwash);
+##   - it speeds up past both sides (Flank Speedup) - the fast line, tight
+##     to the rock;
+##   - behind is a calmer wake (Wake Calm, reaching Wake Length spire-widths
+##     downstream), which wobbles side to side as swirls peel off the left
+##     side, then the right, then the left... each spinning on an upright
+##     axis (Eddy Strength, Eddy Spacing), drifting off downstream.
+## Above a spire's top the air passes over it as normal.
+@export var spire_flow := true
+## How much faster the air runs past a spire's sides, at their edge, as a
+## share of the speed reaching it (0.5 = half as fast again). It's also how
+## much it slows right in front.
+@export_range(0.0, 1.0, 0.05) var flank_speedup: float = 0.5
+## How much calmer the wake right behind a spire is (0 = not at all, 1 =
+## dead calm).
+@export_range(0.0, 1.0, 0.05) var wake_calm: float = 0.7
+## How far downstream the wake and its swirls reach, in spire-widths (to
+## about a third).
+@export_range(1.0, 30.0, 0.5) var wake_length: float = 6.0
+## How strong the swirls in the wake are (how fast they spin at their edge,
+## as a share of the speed reaching the spire).
+@export_range(0.0, 2.0, 0.05) var eddy_strength: float = 0.6
+## How far apart one swirl is from the next on the same side, in
+## spire-widths (real ones: about 4 to 5).
+@export_range(1.0, 12.0, 0.1) var eddy_spacing: float = 4.3
+## How fast the air turns down the front face, as a share of the speed
+## reaching the spire.
+@export_range(0.0, 1.0, 0.05) var front_downwash: float = 0.4
+
 @export_group("Mountain waves")
 ## Strong wind blowing across a mountain range sets the air bouncing behind
 ## it in big, smooth waves, like water behind a rock in a stream: past the
@@ -275,8 +308,9 @@ func wind_at(pos_ft: Vector3) -> Vector3:
 	if not enabled:
 		return Vector3.ZERO
 	if wind_mph <= 0.0:
-		# (No main wind: only the air rivers, which blow regardless.)
-		return rivers_at(pos_ft)
+		# (No main wind: only the air rivers, which blow regardless - parting
+		# round the spires.)
+		return river_flow_at(pos_ft)
 	var full := _main_full()
 	var ground := _ground_ft(pos_ft)
 	var main := full * _height_factor(pos_ft.y - ground)
@@ -364,7 +398,7 @@ func steady_at(pos_ft: Vector3, ground_ft: float = NAN) -> Vector4:
 	if not enabled:
 		return Vector4.ZERO
 	if wind_mph <= 0.0:
-		var rv := rivers_at(pos_ft)
+		var rv := river_flow_at(pos_ft)
 		return Vector4(rv.x, rv.y, rv.z, 0.0)
 	var full := _main_full()
 	var ground := _ground_ft(pos_ft) if is_nan(ground_ft) else ground_ft
@@ -459,6 +493,11 @@ func _shape(pos_ft: Vector3, ground: float, full: Vector3, main: Vector3) -> Vec
 		var river := rivers_at(pos_ft)
 		flat += Vector3(river.x, 0.0, river.z)
 		up += river.y
+	# All of it parts round the spires.
+	if spire_flow:
+		var bent := _around_spires(pos_ft, Vector3(flat.x, up, flat.z))
+		flat = Vector3(bent.x, 0.0, bent.z)
+		up = bent.y
 	return Vector4(flat.x, main.y + up, flat.z, last_rough)
 
 
@@ -622,6 +661,91 @@ func _water_at(pos_ft: Vector3, ground: float, full: Vector3 = Vector3.ZERO) -> 
 			out.w += spread / maxf(waterfall_downdraft_fps * 0.6, 0.01)
 		out.w += exp(-pow(d / (r * 1.5), 2.0))
 	return out
+
+
+## The air rivers' flow at this point, parted round the spires (feet per
+## second) - what the river streaks ride.
+func river_flow_at(pos_ft: Vector3) -> Vector3:
+	var v := rivers_at(pos_ft)
+	if spire_flow and v != Vector3.ZERO:
+		v = _around_spires(pos_ft, v)
+	return v
+
+
+## Bends the air (this velocity, feet per second, at this point) round any
+## spire it's near - see the Around spires settings.
+func _around_spires(pos_ft: Vector3, v: Vector3) -> Vector3:
+	var spires: Array = _land_features().get("spires", [])
+	if spires.is_empty():
+		return v
+	var p := Vector2(pos_ft.x, pos_ft.z)
+	for sp in spires:
+		var c: Vector2 = sp.center
+		var R: float = sp.radius_ft
+		var rel := p - c
+		var r := rel.length()
+		if r > R * (2.0 + 2.0 * wake_length):
+			continue
+		var top: float = sp.top_ft
+		if pos_ft.y > top + R:
+			continue
+		var flat := Vector2(v.x, v.z)
+		var U := flat.length()
+		if U < 0.5:
+			continue
+		if r < R:
+			# (Inside the rock.)
+			return Vector3.ZERO
+		# How much of it there is at this height: full below the top,
+		# fading out just above it.
+		var hk := 1.0 - smoothstep(top - R * 0.5, top + R, pos_ft.y)
+		var e := flat / U
+		var n := Vector2(-e.y, e.x)
+		var x := rel.dot(e)     # downstream of the spire's middle
+		var y := rel.dot(n)     # across
+		var r2 := r * r
+		var r4 := r2 * r2
+		# Flowing round a round post: faster at the sides, slower in front
+		# (scaled down to Flank Speedup) ...
+		var du := -U * R * R * (x * x - y * y) / r4 * flank_speedup
+		var dw := -U * 2.0 * R * R * x * y / r4 * flank_speedup
+		# ... behind, the wake takes over from that.
+		var behind := smoothstep(0.0, R, x)
+		du *= 1.0 - behind
+		dw *= 1.0 - behind
+		var D := 2.0 * R
+		if x > 0.0:
+			var spread := R * (1.0 + x / (3.0 * D))
+			var fade := exp(-x / (wake_length * D))
+			du -= U * wake_calm * fade * exp(-pow(y / spread, 2.0)) * behind
+			# The swirls: peeling off one side then the other, drifting
+			# downstream at most of the speed.
+			if eddy_strength > 0.0:
+				var gap := eddy_spacing * D * 0.5
+				var travel := 0.85 * U * time_s / gap
+				var first := floori(travel)
+				var part := travel - first
+				var core := 0.4 * R
+				for k in 6:
+					var xk := R + (part + k) * gap
+					var m := first - k
+					var side := 1.0 if posmod(m, 2) == 0 else -1.0
+					var yk := side * 0.3 * D
+					var dv := Vector2(x - xk, y - yk)
+					var d2 := dv.length_squared()
+					# (The swirls on one side spin one way, the other side the
+					# other - each turning back toward the wake's middle.)
+					var spin := -side * eddy_strength * U * R * exp(-xk / (wake_length * D)) * smoothstep(R, 2.0 * R, xk)
+					var swirl := Vector2(-dv.y, dv.x) * spin / (d2 + core * core)
+					du += swirl.x
+					dw += swirl.y
+		# Down the front face.
+		var dz := 0.0
+		if x < 0.0:
+			dz = -front_downwash * U * exp(-pow((r - R) / (0.6 * R), 2.0)) * pow(-x / r, 2.0)
+		var bent := e * (U + du * hk) + n * dw * hk
+		v = Vector3(bent.x, v.y + dz * hk, bent.y)
+	return v
 
 
 ## The air rivers (see the Air rivers settings): how the rivers move the air

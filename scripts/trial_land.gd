@@ -462,8 +462,19 @@ func wind_features() -> Dictionary:
 		# middle, the way square to it, its width and length, its top and
 		# the land at its foot (feet).
 		"rivers": _air_rivers(),
+		# The spires, for the air parting round them: middle, width (half,
+		# a little over the column's average for its jagged sides) and top.
+		"spires": _spires_ft(),
 		"waves": [{"center": mountain_mid / FT, "across": NORTH, "width_ft": 1500.0 / FT, "half_length_ft": 2800.0 * 1.2 / FT, "top_ft": mountain_height_ft + _base_ft(), "base_ft": _base_ft()}],
 	}
+
+
+## The spires in feet, for the wind.
+func _spires_ft() -> Array:
+	var out: Array = []
+	for sp in spires:
+		out.append({"center": sp.c / FT, "radius_ft": sp.top_r * 1.1 / FT, "top_ft": sp.top_h / FT})
+	return out
 
 
 ## The air rivers (see the Air rivers settings), for the wind: each a line of
