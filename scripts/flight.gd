@@ -517,6 +517,19 @@ var flying := true
 ## braking just above the ground or a ledge takes less work (his wings beat
 ## lazier to hold the same height).
 @export_range(0.0, 2.0, 0.05) var ground_effect_beat: float = 0.4
+## Letting himself down from a hover (flapping just short of his weight),
+## the cushion slows his sinking instead of lifting his beat - otherwise it
+## would hold him up off the ground and he could never come down gently.
+## This is how much slower he sinks right at the ground (0.5 = half as
+## fast), fading out to no change at Ground Effect Height. (Without any
+## flapping, dropping, the cushion only works through his wings' lift.)
+@export_range(0.0, 0.9, 0.05) var ground_effect_sink_cushion: float = 0.5
+## Near the ground the cushion of air also evens out his wingbeat's bounce
+## (he drops less between flaps), so a slow letdown touches down at about
+## the speed he's sinking rather than at the bottom of a bounce. This is how
+## much of the bounce is smoothed away right at the ground (1 = all of it),
+## fading to none at Ground Effect Height. (See Beat Bounce.)
+@export_range(0.0, 1.0, 0.05) var ground_effect_steadies_beat: float = 0.8
 ## Beside a wall or cliff face (within Ground Effect Height of it), how much
 ## of the ground's effect he gets (0.5 = half as much as right above the
 ## ground).
@@ -1067,7 +1080,7 @@ func _wingbeat(f: Frame) -> void:
 	# compared with its average over a whole beat (2 to 3 times the average as
 	# the wings sweep down, nothing as they come back up). Beat Bounce blends
 	# it toward a steady push.
-	var pulse: float = lerpf(1.0, rig.beat_pulse(), beat_bounce)
+	var pulse: float = lerpf(1.0, rig.beat_pulse(), beat_bounce * (1.0 - ground_effect_steadies_beat * ground_effect))
 	var carry_share := 0.0   # how much of his weight the beat is holding up (0..1)
 	if stroke > 0.001:
 		var vg := f.vg
@@ -1119,17 +1132,26 @@ func _wingbeat(f: Frame) -> void:
 		# drops and with each flap he's yanked up, and the air resists the fast
 		# parts far more than the slow ones. So the air is reckoned over a
 		# whole bounce - see BOUNCE_SWING.)
-		var swing: float = BOUNCE_SWING * 0.5 * G * (1.0 - rig._beat_down_share) * rig._beat_seconds * beat_bounce
+		# (Near the ground the bounce is smaller - see Ground Effect Steadies
+		# Beat.)
+		var swing: float = BOUNCE_SWING * 0.5 * G * (1.0 - rig._beat_down_share) * rig._beat_seconds * beat_bounce * (1.0 - ground_effect_steadies_beat * ground_effect)
 		var extra := 0.0
 		var sinking: bool = pen.pen_touching and pen.pen_pressure < rig.flap_start_pressure
 		if sinking:
-			extra = _vertical_air(-hover_sink_speed_fps, swing, f.body_up, f.body_fwd, f.drag_k, f.drag_shape, f.lift_shape)
+			# (The touch sticks can ask for a different sinking speed: see
+			# pen.hover_sink_fps.)
+			var sink_fps: float = pen.hover_sink_fps if pen.hover_sink_fps >= 0.0 else hover_sink_speed_fps
+			sink_fps *= 1.0 - ground_effect_sink_cushion * ground_effect
+			extra = _vertical_air(-sink_fps, swing, f.body_up, f.body_fwd, f.drag_k, f.drag_shape, f.lift_shape)
 		elif effort > 0.0:
 			var climb := pow(effort, hover_climb_curve) * hover_climb_speed_fps
 			extra = _vertical_air(climb, swing, f.body_up, f.body_fwd, f.drag_k, f.drag_shape, f.lift_shape)
 		# (Near the ground or a wall, the same beat lifts more: see Ground
 		# Effect Beat.)
-		var up_push := maxf(carry + extra * _slow_beat, 0.0) * (1.0 + ground_effect_beat * ground_effect)
+		# (Letting himself down, the cushion slows the sink instead - see
+		# Ground Effect Sink Cushion.)
+		var beat_boost: float = 1.0 if sinking else 1.0 + ground_effect_beat * ground_effect
+		var up_push := maxf(carry + extra * _slow_beat, 0.0) * beat_boost
 		# Which way the lifting push points:
 		#   - the hover stroke (hanging): the way his wings point, his body's
 		#     "up" - straight up when he's level, up-and-back leaning back

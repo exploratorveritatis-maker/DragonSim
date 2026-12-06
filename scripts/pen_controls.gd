@@ -79,6 +79,11 @@ var hover_hold := false
 ## stop): he stops flapping altogether and falls, instead of his wings
 ## beating to slow him. The pen doesn't use it.
 var hover_drop := false
+## Set by the touch sticks while he's letting himself down from a hover
+## (brake pulled part way at a stop): the sinking speed to settle at, in feet
+## per second, in place of Flight's Hover Sink Speed Fps. -1 = use Flight's.
+## The pen doesn't use it.
+var hover_sink_fps := -1.0
 ## Set by the touch sticks while the glide button is held: he stops flapping
 ## even when he's too slow to glide (normally he keeps beating then, rather
 ## than dropping). Slow, he sinks and drops his nose to gain speed - your

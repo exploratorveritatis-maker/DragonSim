@@ -144,14 +144,35 @@ var editing := false:
 
 @export_group("Hover (braked to a stop)")
 ## Braking (right stick down) slows him to a stop. Once he's slower than this
-## (mph, across the ground), he hovers:
+## (mph, through the air), he hovers - even with the brake still held, so
+## holding it carries straight on into letting himself down:
 ##   - brake let go: he holds his place by flapping;
-##   - brake held: he stops flapping, sweeps his wings back and drops
-##     (falling, slowed only by the air on his half-folded wings);
-##   - letting go of the brake while dropping: hard flapping stops the drop
-##     (harder the faster he's falling), then he holds his place again.
+##   - brake held: he lets himself down, faster the further you pull (see
+##     Hover Sink Slowest Fps and Hover Sink Fastest Fps). Pulled far enough
+##     that he'd come down faster than Hover Drop From Fps, he stops flapping,
+##     sweeps his wings back and drops instead;
+##   - letting go of the brake: he stops where he is and holds that height.
+##     (From a fast drop, hard flapping stops it first - harder the faster
+##     he's falling.)
 ## Pushing the right stick up (the accelerator) flies him off again.
-@export_range(0.2, 10.0, 0.1) var hover_stop_mph: float = 1.0
+## (Was 1; at 1 he took about 8 seconds of crawling to get under it, so
+## holding the brake seemed to do nothing.)
+@export_range(0.2, 10.0, 0.1) var hover_stop_mph: float = 5.0
+## Letting himself down with the brake pulled just past its dead zone: how
+## fast he sinks (feet per second). Flight's Soft Landing Fps (12) is the
+## fastest that still lands softly.
+@export_range(0.5, 30.0, 0.5) var hover_sink_slowest_fps: float = 3.0
+## ... and with the brake pulled all the way (feet per second).
+@export_range(1.0, 80.0, 0.5) var hover_sink_fastest_fps: float = 30.0
+## How the sinking speed builds as you pull. 1 = evenly; higher = more of the
+## pull is spent on gentle speeds (finer control for landing), with the fast
+## drop only near the end. (At 1.5: a third of the pull sinks about 8 ft/s,
+## two thirds about 17, all the way 30.)
+@export_range(1.0, 4.0, 0.1) var hover_sink_curve: float = 1.5
+## Asked to come down faster than this (feet per second), he stops flapping
+## and drops (wings swept back, see Hover Drop Tuck) rather than letting
+## himself down by flapping. (Without flapping he falls at about 23 ft/s.)
+@export_range(5.0, 80.0, 0.5) var hover_drop_from_fps: float = 22.0
 ## Letting go of the brake (or the accelerator) while he's slower than this
 ## (mph, across the ground; keep it under Hover Leave Mph) also settles him
 ## into the hover, stopping what's left of his drift, rather than keeping
@@ -160,7 +181,8 @@ var editing := false:
 ## Moving faster than this across the ground (mph) - tipped forward with the
 ## left stick, say - he's flying again rather than hovering.
 @export_range(2.0, 30.0, 0.5) var hover_leave_mph: float = 12.0
-## The hard flapping that stops a drop ends once he's sinking slower than
+## (Letting go of the brake from a fast drop:) the hard flapping that stops
+## the drop ends once he's sinking slower than
 ## this (feet per second). Lower = he catches himself more completely (and
 ## may bob up a little); higher = he settles out of the last of the drop more
 ## gently.
@@ -290,6 +312,8 @@ var _hover_height := 0.0        # the height he's holding (feet)
 var _hover_sinking := false     # the brake was held at a stop (he was dropping)
 var _brake_off := 0.0           # seconds since the brake was let go
 var _since_catch := 99.0        # seconds since he stopped a drop
+var _sink_pull := 0.0           # how far the brake was pulled, letting himself down (0..1)
+var _hover_dropping := false    # letting himself down so fast he's stopped flapping (a drop)
 var _rise_avg := 0.0            # his rising speed, smoothed over his wingbeats (feet/s)
 var _level_left := 0.0          # seconds of levelling out left after a roll
 
@@ -413,6 +437,7 @@ func _process(delta: float) -> void:
 		pen.brake_keeps_nose = false
 		pen.hover_hold = false
 		pen.hover_drop = false
+		pen.hover_sink_fps = -1.0
 		pen.glide_hold = false
 		pen.keep_pitch_when_lifted = false
 		pen.tail_turns_level = false
@@ -478,9 +503,12 @@ func _process(delta: float) -> void:
 			_hover_sinking = false
 		else:
 			pressure = _hover(brake, r.y, pressure)
-		if _hovering and _hover_sinking:
+		if _hovering and _hover_sinking and _hover_dropping:
 			# Dropping: wings folded back.
 			slide = Vector2(0.0, hover_drop_tuck)
+		elif _hovering and _hover_sinking:
+			# Letting himself down: the hover stroke, as when holding his place.
+			slide = Vector2(0.0, -hover_hold_sweep)
 		elif _hovering and brake == 0.0 and l.length() < 0.1:
 			slide = Vector2(0.0, -hover_hold_sweep)
 		# Right stick sideways = a gentle yaw, by the tail. Braking at the
@@ -527,7 +555,9 @@ func _process(delta: float) -> void:
 	pen.pen_slide = slide if active else Vector2.ZERO
 	pen.tail_yaw = yaw
 	pen.hover_hold = _hovering and not pen.on_ground
-	pen.hover_drop = _hovering and _hover_sinking and not pen.on_ground
+	pen.hover_drop = _hovering and _hover_sinking and _hover_dropping and not pen.on_ground
+	if not (_hovering and _hover_sinking and not _hover_dropping):
+		pen.hover_sink_fps = -1.0
 	pen.glide_hold = glide_held and _roll_dir == 0 and not pen.on_ground
 	# (Only while flying: braking, hovering and on the ground, his beat is
 	# just the pressure.)
@@ -612,16 +642,27 @@ func _hover(brake: float, throttle: float, pressure: float) -> float:
 			return pressure
 	_brake_off = 0.0 if brake > 0.0 else _brake_off + get_process_delta_time()
 	if brake > 0.0 or (_hover_sinking and _brake_off < hover_release_seconds):
-		# Brake held: he stops flapping, folds his wings back and drops.
+		# Brake held: he lets himself down, faster the further it's pulled.
+		# (A thumb wobbling off the stick for a moment keeps the last pull.)
+		if brake > 0.0:
+			_sink_pull = brake
 		_hover_sinking = true
 		_hover_catch = false
 		_hover_height = flight.position_ft.y
+		var sink_fps := lerpf(hover_sink_slowest_fps, hover_sink_fastest_fps, pow(clampf(_sink_pull, 0.0, 1.0), hover_sink_curve))
+		_hover_dropping = sink_fps > hover_drop_from_fps
+		# (Pressure under 0.01 is Flight's sink: he beats just short of his
+		# weight, settling at this speed. Dropping, he doesn't beat at all.)
+		pen.hover_sink_fps = sink_fps
 		return 0.0
-	# Brake let go after dropping: flap hard (harder the faster he's falling)
-	# until the drop is stopped, then hold the height he caught himself at.
+	# Brake let go: he stops where he is, flapping harder the faster he's
+	# coming down until he's stopped, then holds the height he stopped at
+	# (without climbing back up to where you let go).
 	if _hover_sinking:
 		_hover_sinking = false
 		_hover_catch = true
+		_hover_dropping = false
+		_hover_height = flight.position_ft.y
 	if _hover_catch:
 		if _rise_avg < -hover_catch_until_fps:
 			_hover_height = flight.position_ft.y
@@ -629,12 +670,6 @@ func _hover(brake: float, throttle: float, pressure: float) -> float:
 		_hover_catch = false
 		_hover_height = flight.position_ft.y
 		_since_catch = 0.0
-	# Just after stopping a drop, his last hard beats carry him up a little:
-	# he holds the highest point of that, rather than sinking back down to
-	# where the drop stopped.
-	_since_catch += get_process_delta_time()
-	if _since_catch < 1.0:
-		_hover_height = maxf(_hover_height, flight.position_ft.y)
 	# Holding his place: back toward the height he's holding, ignoring the
 	# last foot or so (his wingbeats bob him about that much anyway). (The
 	# pen's pressure sets the hover: 0.01 holds, below 0.01 sinks, above
