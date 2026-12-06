@@ -12,6 +12,16 @@ extends Node3D
 ## Speedup, so the movement reads from a distance). Fly into the bright core
 ## going the same way and the ground slides by faster.
 ##
+## Around each river is a TUNNEL: a see-through tube the river's size,
+## faint where you look straight through its wall and brighter where you
+## see the wall side-on - so its outline shows from outside, and from inside
+## it wraps around you. Bands and spiralling swirls slide along its walls at
+## the river's speed (times Flow Speedup), so you can read which way it
+## flows and how fast at a glance. A smaller, brighter inner tube marks the
+## fast core. The tubes are built once and animated by the graphics chip, so
+## they cost very little; the streaks inside are extra (fewer are needed
+## with the tunnels on).
+##
 ## Set wind_field (the scene does). The streaks are rebuilt each frame as one
 ## mesh.
 ## ---------------------------------------------------------------------------
@@ -21,7 +31,7 @@ const MPH := 1.46667
 
 @export_group("How many and where")
 ## How many streaks at once (shared among the rivers in view).
-@export_range(0, 1000, 5) var count: int = 160
+@export_range(0, 1000, 5) var count: int = 60
 ## They appear within this distance of the camera (feet).
 @export_range(500.0, 30000.0, 100.0) var view_ft: float = 4500.0
 ## How many spots are tried each frame for new streaks.
@@ -32,6 +42,42 @@ const MPH := 1.46667
 ## How much of each river's edge to fill (0..1 of its half width and half
 ## height). Below 1 leaves the faint outer edge empty.
 @export_range(0.3, 1.0, 0.05) var fill: float = 0.95
+
+@export_group("Tunnels")
+## Draw the tunnels round the rivers.
+@export var tunnels := true
+## How bright a tunnel's wall is where you look straight through it (keep
+## this low: on a phone, big see-through walls filling the screen are what
+## costs).
+@export_range(0.0, 0.5, 0.005) var wall_glow: float = 0.035
+## How bright its wall is side-on, at its outline.
+@export_range(0.0, 2.0, 0.05) var edge_glow: float = 0.45
+## How sharply the brightness gathers at the outline (higher = thinner,
+## crisper outline).
+@export_range(1.0, 8.0, 0.5) var edge_sharpness: float = 3.0
+## How far apart the bands sliding along the walls are (feet).
+@export_range(20.0, 2000.0, 10.0) var band_spacing_ft: float = 160.0
+## How strong the spiralling swirls are, compared with the bands (0 = none).
+@export_range(0.0, 2.0, 0.05) var swirl: float = 0.6
+## Walls closer than this (feet) are hidden, fading in out to Near Fade To
+## Ft - so inside a tunnel it guides you ahead without filling the screen.
+@export_range(0.0, 2000.0, 10.0) var near_fade_from_ft: float = 150.0
+@export_range(10.0, 4000.0, 10.0) var near_fade_to_ft: float = 900.0
+## How bright the tunnels are while you're inside one, compared with from
+## outside (inside, every wall is seen side-on, so they'd all glow).
+@export_range(0.0, 1.0, 0.05) var inside_glow: float = 0.3
+## Draw the smaller, brighter inner tube marking the fast core.
+@export var core_tube := true
+## The inner tube's size, as a share of the tunnel's (the core is the middle
+## half).
+@export_range(0.2, 0.9, 0.05) var core_size: float = 0.5
+## How bright the inner tube is, compared with the tunnel.
+@export_range(0.0, 3.0, 0.05) var core_glow: float = 0.8
+## How far apart the rings the tunnels are built from are (feet; smaller =
+## smoother bends, more to draw).
+@export_range(10.0, 400.0, 5.0) var ring_spacing_ft: float = 60.0
+## How many sides each ring has.
+@export_range(6, 48, 1) var ring_sides: int = 20
 
 @export_group("Movement")
 ## How much faster than the river itself the streaks flow (1 = its true
@@ -65,6 +111,9 @@ var _streaks: Array = []
 var _rivers: Array = []
 var _lengths: Array = []   # per river: PackedFloat32Array of feet along at each point
 var _mesh := ImmediateMesh.new()
+var _tunnel_nodes: Array = []
+var _materials: Array = []
+var _inside := 0.0   # how far inside a river the camera is (0..1, smoothed)
 var _rng := RandomNumberGenerator.new()
 
 
@@ -90,6 +139,18 @@ func _process(delta: float) -> void:
 		_read_rivers()
 		if _rivers.is_empty():
 			return
+		if tunnels:
+			_build_tunnels()
+	var on_now: bool = wind_field.enabled and wind_field.air_rivers and wind_field.river_strength > 0.0
+	for t in _tunnel_nodes:
+		t.visible = on_now
+	# Inside a river, every wall is seen side-on, so all of them would glow:
+	# the tunnels dim (to Inside Glow) while the camera is in one.
+	if not _materials.is_empty():
+		var info: Array = wind_field.river_info(cam.global_position / FT)
+		_inside = move_toward(_inside, float(info[5] > 0.0), minf(delta, 0.05) * 2.0)
+		for m in _materials:
+			m.set_shader_parameter("dim", lerpf(1.0, inside_glow, _inside))
 	var eye := cam.global_position / FT
 	var on: bool = wind_field.enabled and wind_field.air_rivers and wind_field.river_strength > 0.0
 	# --- Move them along their rivers.
@@ -157,6 +218,135 @@ func _read_rivers() -> void:
 		for i in range(1, pts.size()):
 			run.append(run[i - 1] + pts[i].distance_to(pts[i - 1]))
 		_lengths.append(run)
+
+
+## Builds the tunnels (and inner core tubes): for each river, rings every
+## Ring Spacing Ft along it, each an oval the river's width and height round
+## its core, joined into a tube. Each corner carries how far along it is
+## (for the sliding bands), and the river's speed and strength there (so
+## the bands slide at its speed, and the tube fades in and out with it).
+func _build_tunnels() -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = _tunnel_shader()
+	mat.set_shader_parameter("tint", colour)
+	mat.set_shader_parameter("wall", wall_glow)
+	mat.set_shader_parameter("edge", edge_glow)
+	mat.set_shader_parameter("sharp", edge_sharpness)
+	mat.set_shader_parameter("band_ft", band_spacing_ft)
+	mat.set_shader_parameter("swirl", swirl)
+	mat.set_shader_parameter("speedup", flow_speedup)
+	mat.set_shader_parameter("near_from", near_fade_from_ft * FT)
+	mat.set_shader_parameter("near_to", near_fade_to_ft * FT)
+	var core_mat := mat.duplicate()
+	core_mat.set_shader_parameter("wall", wall_glow * core_glow * 2.0)
+	core_mat.set_shader_parameter("edge", edge_glow * core_glow)
+	core_mat.set_shader_parameter("tint", colour.lerp(Color.WHITE, 0.35))
+	_materials = [mat, core_mat]
+	for ri in _rivers.size():
+		_tunnel_nodes.append(_tube(ri, 1.0, mat))
+		if core_tube:
+			_tunnel_nodes.append(_tube(ri, core_size, core_mat))
+
+
+## One tube along a river, this share of its size.
+func _tube(ri: int, size: float, mat: Material) -> MeshInstance3D:
+	var total: float = _lengths[ri][_lengths[ri].size() - 1]
+	var rings := maxi(int(total / ring_spacing_ft), 1) + 1
+	var sides := ring_sides
+	var top_mph := 0.1
+	for m in _rivers[ri].speed_mph:
+		top_mph = maxf(top_mph, m)
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var colours := PackedColorArray()
+	var index := PackedInt32Array()
+	for k in rings:
+		var s := minf(k * ring_spacing_ft, total)
+		var f := _frame(ri, s)
+		var way: Vector2 = f.way
+		var side := Vector3(-way.y, 0.0, way.x)
+		var hw: float = f.hw * size
+		var hh: float = f.hh * size
+		var mid := Vector3(f.p.x, f.core, f.p.y)
+		var mph: float = f.mph
+		for j in sides + 1:
+			var a := TAU * j / sides
+			var p := mid + side * cos(a) * hw + Vector3.UP * sin(a) * hh
+			verts.append(p * FT)
+			normals.append((side * cos(a) / hw + Vector3.UP * sin(a) / hh).normalized())
+			uvs.append(Vector2(float(j) / sides, s))
+			# (r = its speed, for how fast the bands slide; a = how strong it
+			# is here, easing in and out with the river.)
+			colours.append(Color(mph / 40.0, 0.0, 0.0, clampf(mph / top_mph, 0.0, 1.0)))
+	for k in rings - 1:
+		for j in sides:
+			var a := k * (sides + 1) + j
+			var b := a + sides + 1
+			index.append_array([a, b, a + 1, a + 1, b, b + 1])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = colours
+	arrays[Mesh.ARRAY_INDEX] = index
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+
+## The tunnels' shader: light added to the scene, faint face-on and bright at
+## the outline (side-on), with bands and spiralling swirls sliding along at
+## the river's speed. (The sliding is done in two overlapping halves that
+## take turns restarting, each fading out as it restarts, so the bands keep
+## moving smoothly however the speed changes along the river.)
+func _tunnel_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform vec4 tint : source_color = vec4(0.4, 1.0, 0.75, 1.0);
+uniform float wall = 0.035;
+uniform float edge = 0.55;
+uniform float sharp = 3.0;
+uniform float band_ft = 160.0;
+uniform float swirl = 0.6;
+uniform float speedup = 2.0;
+uniform float dim = 1.0;
+uniform float near_from = 25.0;
+uniform float near_to = 120.0;
+
+float pattern(float along, float around) {
+	float bands = smoothstep(0.55, 1.0, 0.5 + 0.5 * sin(along / band_ft * 6.2832));
+	float spiral = smoothstep(0.7, 1.0, 0.5 + 0.5 * sin((along / (band_ft * 1.7) + around * 3.0) * 6.2832));
+	return 0.6 * bands + swirl * spiral;
+}
+
+void fragment() {
+	float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
+	float outline = pow(1.0 - facing, sharp);
+	float speed = COLOR.r * 40.0 * 1.46667 * speedup;
+	float period = 3.0;
+	float p0 = fract(TIME / period);
+	float p1 = fract(TIME / period + 0.5);
+	float f0 = pattern(UV.y - speed * p0 * period, UV.x);
+	float f1 = pattern(UV.y - speed * p1 * period, UV.x);
+	float w0 = 1.0 - abs(2.0 * p0 - 1.0);
+	float flow = f0 * w0 + f1 * (1.0 - w0);
+	ALBEDO = tint.rgb;
+	// (Walls close by fade away, so from inside you see the tunnel ahead
+	// without it washing over the whole view.)
+	float near = smoothstep(near_from, near_to, length(VERTEX));
+	ALPHA = COLOR.a * (wall + edge * outline) * (0.45 + flow) * near * dim;
+}
+"""
+	return sh
 
 
 ## How far along a river (feet) its middle line comes nearest a point.

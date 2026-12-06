@@ -77,12 +77,30 @@ func _ready() -> void:
 	cam.position = eye * FT
 	cam.look_at(ar._place(look, 0.0, 0.0) * FT, Vector3.UP)
 	await _wait(6.0)
+	# The graphics chip's time per frame, inside the tunnel, with the tunnels
+	# on and off.
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	var gpu := []
+	for on in [true, false]:
+		for t in ar._tunnel_nodes:
+			t.visible = on
+		ar.set_process(false)
+		await _wait(1.0)
+		var sum := 0.0
+		for k in 30:
+			await get_tree().process_frame
+			sum += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+		gpu.append(sum / 30.0)
+	ar.set_process(true)
+	lines.append("4. graphics chip time per frame inside the main tunnel: %.2f ms with tunnels, %.2f ms without (difference %.2f ms)" % [gpu[0], gpu[1], gpu[0] - gpu[1]])
+	await _wait(1.0)
 	var cost := 0.0
 	for k in 10:
 		var t0 := Time.get_ticks_usec()
 		ar._process(0.016)
 		cost += (Time.get_ticks_usec() - t0) / 1000.0
-	lines.append("4. %d streaks showing; one update %.2f ms on average" % [ar._streaks.size(), cost / 10.0])
+	lines.append("   %d streaks showing; one script update %.2f ms on average" % [ar._streaks.size(), cost / 10.0])
 	_shot("river_inside")
 	# From high over the hub, looking down the rivers.
 	var hub: Vector2 = game.world_terrain.trial.center / FT
@@ -90,6 +108,14 @@ func _ready() -> void:
 	cam.look_at(Vector3(hub.x, game.world_terrain.trial.rim / FT - 400.0, hub.y) * FT, Vector3.UP)
 	await _wait(6.0)
 	_shot("river_above")
+	# From the rim, looking along the canyon.
+	var f3: Dictionary = ar._frame(0, total * 0.5)
+	var side3 := Vector2(-f3.way.y, f3.way.x)
+	var rim_p: Vector2 = f3.p + side3 * f3.hw * 1.6
+	cam.position = Vector3(rim_p.x, game.world_terrain.trial.rim / FT + 150.0, rim_p.y) * FT
+	cam.look_at(ar._place(ar._frame(0, total * 0.7), 0.0, 0.0) * FT, Vector3.UP)
+	await _wait(4.0)
+	_shot("river_rim")
 	var file := FileAccess.open("res://tests/river_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()
