@@ -965,17 +965,17 @@ func _air_forces(f: Frame) -> void:
 		# within Ground Effect Height, looked for in 8 directions at two
 		# distances. The nearer, the stronger (Wall Effect times the ground's).
 		if wall_effect > 0.0 and terrain != null and terrain.has_terrain():
-			var reach := ground_effect_height_ft
+			var ge_reach := ground_effect_height_ft
 			for k in 8:
 				var a := k * PI / 4.0
-				for d: float in [reach * 0.4, reach]:
+				for d: float in [ge_reach * 0.4, ge_reach]:
 					var p := position_ft + Vector3(cos(a), 0.0, sin(a)) * d
 					var rock: float = terrain.height_ft_quick(p.x, p.z)
 					if rock > position_ft.y:
 						wall_distance_ft = minf(wall_distance_ft, d)
 						break
 			if wall_distance_ft < INF:
-				var gw := clampf(1.0 - wall_distance_ft / reach, 0.0, 1.0)
+				var gw := clampf(1.0 - wall_distance_ft / ge_reach, 0.0, 1.0)
 				ge = maxf(ge, gw * gw * wall_effect + 0.25 * wall_effect)
 	ground_effect = ge
 	# Coming down near the ground, his legs reach for it.

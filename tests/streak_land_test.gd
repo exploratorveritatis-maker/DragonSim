@@ -66,22 +66,17 @@ func _view(name_: String, from: Vector3, at: Vector3) -> void:
 		total += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
 		frames += 1
 		t += minf(get_process_delta_time(), 0.05)
-	var shown := 0
 	var ws = game.wind_streaks
-	for i in ws.count:
-		if ws._mm.get_instance_color(i).a > 0.01:
-			shown += 1
-	lines.append("%s: %d streaks showing; scripts took %.1f ms a frame on average" % [name_, shown, total / maxi(frames, 1)])
-	var dist := 0.0
-	var alpha := 0.0
-	var up := 0.0
-	for i in ws.count:
-		if ws._mm.get_instance_color(i).a > 0.01:
-			dist += ws._pos[i].distance_to(cam.global_position)
-			alpha += ws._mm.get_instance_color(i).a
-			up += ws._wind[i].y
-	shown = maxi(shown, 1)
-	lines.append("   average: %.0f ft from the camera, see-through %.2f, rising %.1f ft/s; first at %s, camera at %s" % [dist / shown / FT, alpha / shown, up / shown, str(ws._pos[0]), str(cam.global_position)])
+	var total_len := 0.0
+	var longest := 0.0
+	for trail in ws._trails:
+		var pts: PackedVector3Array = trail.pts
+		var run := 0.0
+		for k in range(1, pts.size()):
+			run += pts[k].distance_to(pts[k - 1])
+		total_len += run
+		longest = maxf(longest, run)
+	lines.append("%s: %d light trails; average %.0f ft long, longest %.0f ft; scripts took %.1f ms a frame on average" % [name_, ws._trails.size(), total_len / maxi(ws._trails.size(), 1), longest, total / maxi(frames, 1)])
 	get_viewport().get_texture().get_image().save_png(ProjectSettings.globalize_path("res://tests/%s.png" % name_))
 
 
