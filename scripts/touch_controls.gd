@@ -87,8 +87,11 @@ var editing := false:
 @export_group("Floating sticks")
 ## How far a thumb moves from where it landed to push a stick all the way
 ## (layout pixels, on a screen 648 tall in the mobile scene). Smaller = more
-## sensitive, less thumb travel.
-@export_range(30.0, 250.0, 1.0) var stick_reach: float = 90.0
+## sensitive, less thumb travel; larger = finer control, since each pixel
+## of thumb movement does less. (Was 90; raised to 150 for finer steering.
+## The ring drawn under your thumb grows with it. The Center Dead Zone below
+## is a share of this, so it grows too.)
+@export_range(30.0, 250.0, 1.0) var stick_reach: float = 150.0
 ## How much of each stick's middle does nothing, as a share of its reach,
 ## so a resting thumb doesn't move anything. (0.12 in the Red Wyvern.)
 @export_range(0.0, 0.5, 0.01) var center_dead_zone: float = 0.12
