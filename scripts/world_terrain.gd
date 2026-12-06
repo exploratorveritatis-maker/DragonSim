@@ -396,20 +396,16 @@ func obstacle_push(pos_ft: Vector3, radius_ft: float) -> Vector3:
 			var r_here: float = float(o.radius) * lerpf(ISLAND_TIP, 1.0, k)
 			if d > r_here + radius_ft:
 				continue
-			# Out the side, over the top, or down past the underside -
-			# whichever is shortest.
-			var out := r_here + radius_ft - d
-			var up := top + radius_ft - pos_ft.y
-			# (The underside's height at this distance from the middle.)
-			var ks := clampf((d / maxf(float(o.radius), 1.0) - ISLAND_TIP) / (1.0 - ISLAND_TIP), 0.0, 1.0)
-			var down := pos_ft.y - (bottom + ks * (top - bottom)) + radius_ft
+			# Out through its sloping side (square to the slope), or up over
+			# its top - whichever is shorter.
 			var dir := rel / d if d > 0.01 else Vector2.RIGHT
-			var best := Vector3(dir.x, 0.0, dir.y) * out
-			if up < best.length():
-				best = Vector3(0.0, up, 0.0)
-			if down < best.length():
-				best = Vector3(0.0, -down, 0.0)
-			push += best
+			var R: float = o.radius
+			var tall := maxf(top - bottom, 1.0)
+			var spread := R * (1.0 - ISLAND_TIP)
+			var slope_n := Vector3(dir.x * tall, -spread, dir.y * tall).normalized()
+			var out := (r_here + radius_ft - d) * tall / sqrt(tall * tall + spread * spread)
+			var up := top + radius_ft - pos_ft.y
+			push += Vector3(0.0, up, 0.0) if up < out else slope_n * out
 		else:
 			var local := _box_local(pos_ft, o)
 			var h: Vector3 = (o.half as Vector3) + Vector3.ONE * radius_ft

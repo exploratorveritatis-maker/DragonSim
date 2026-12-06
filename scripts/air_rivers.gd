@@ -64,9 +64,19 @@ const TRAIL_POINTS := 6   # points kept along each streak's trail (more = smooth
 ## Ft - so inside a tunnel it guides you ahead without filling the screen.
 @export_range(0.0, 2000.0, 10.0) var near_fade_from_ft: float = 150.0
 @export_range(10.0, 4000.0, 10.0) var near_fade_to_ft: float = 900.0
-## How bright the tunnels are while you're inside one, compared with from
-## outside (inside, every wall is seen side-on, so they'd all glow).
-@export_range(0.0, 1.0, 0.05) var inside_glow: float = 0.3
+## INSIDE a tunnel it looks different, so you can see it round you: the
+## walls' even glow is turned down (inside, every wall is seen side-on, so
+## it would wash over everything), the flowing bands are turned up (rings of
+## light rushing past you show the tunnel and its speed), and walls are
+## shown much closer.
+## How much of the walls' even glow shows from inside (0..1).
+@export_range(0.0, 1.0, 0.01) var inside_wash: float = 0.12
+## How much brighter the flowing bands are from inside.
+@export_range(0.0, 8.0, 0.1) var inside_bands: float = 2.5
+## From inside, walls closer than this (feet) are hidden, fading in out to
+## Inside Near To Ft.
+@export_range(0.0, 1000.0, 5.0) var inside_near_from_ft: float = 40.0
+@export_range(10.0, 2000.0, 10.0) var inside_near_to_ft: float = 200.0
 ## Draw the smaller, brighter inner tube marking the fast core.
 @export var core_tube := true
 ## The inner tube's size, as a share of the tunnel's (the core is the middle
@@ -196,13 +206,13 @@ func _process(delta: float) -> void:
 	var on_now: bool = wind_field.enabled and wind_field.air_rivers and wind_field.river_strength > 0.0
 	for t in _tunnel_nodes:
 		t.visible = on_now
-	# Inside a river, every wall is seen side-on, so all of them would glow:
-	# the tunnels dim (to Inside Glow) while the camera is in one.
+	# Inside a river the tunnels show differently (see the Inside settings),
+	# changing smoothly as you go in and out.
 	if not _materials.is_empty():
 		var info: Array = wind_field.river_info(cam.global_position / FT)
 		_inside = move_toward(_inside, float(info[5] > 0.0), minf(delta, 0.05) * 2.0)
 		for m in _materials:
-			m.set_shader_parameter("dim", lerpf(1.0, inside_glow, _inside))
+			m.set_shader_parameter("inside", _inside)
 	var eye := cam.global_position / FT
 	_frame_no += 1
 	var on: bool = wind_field.enabled and wind_field.air_rivers and wind_field.river_strength > 0.0
@@ -312,6 +322,10 @@ func _make_materials() -> void:
 	mat.set_shader_parameter("speedup", flow_speedup)
 	mat.set_shader_parameter("near_from", near_fade_from_ft * FT)
 	mat.set_shader_parameter("near_to", near_fade_to_ft * FT)
+	mat.set_shader_parameter("inside_wash", inside_wash)
+	mat.set_shader_parameter("inside_bands", inside_bands)
+	mat.set_shader_parameter("inside_near_from", inside_near_from_ft * FT)
+	mat.set_shader_parameter("inside_near_to", inside_near_to_ft * FT)
 	var core_mat: ShaderMaterial = mat.duplicate()
 	core_mat.set_shader_parameter("wall", wall_glow * core_glow * 2.0)
 	core_mat.set_shader_parameter("edge", edge_glow * core_glow)
@@ -409,11 +423,16 @@ func _tube_from(rings: Array, mat: Material, clear_spires: bool, sides: int = -1
 		var up: Vector3 = rg.up
 		var hw: float = maxf(rg.hw, 0.1)
 		var hh: float = maxf(rg.hh, 0.1)
+		# (Only the spires and obstacles near this ring can touch it.)
+		var near: Array = []
+		for sp in spires:
+			if Vector2(mid.x, mid.z).distance_to(sp.center) < maxf(hw, hh) + float(sp.radius_ft) * 1.5 + spire_clearance_ft:
+				near.append(sp)
 		for j in sides + 1:
 			var a := TAU * j / sides
 			var p := mid + side * cos(a) * hw + up * sin(a) * hh
-			if not spires.is_empty():
-				p = _clear_spires(p, spires)
+			if not near.is_empty():
+				p = _clear_spires(p, near)
 			verts.append(p * FT)
 			normals.append((side * cos(a) / hw + up * sin(a) / hh).normalized())
 			uvs.append(Vector2(float(j) / sides, rg.along))
@@ -478,7 +497,8 @@ func _update_lanes(eye: Vector3) -> void:
 		n.transform = swing
 	# (How strong they are is shown by fading them - see below - not by
 	# rebuilding them.)
-	_lane_mat.set_shader_parameter("dim", float(lanes.strength) * lerpf(1.0, inside_glow, _inside_lane(eye, lanes)))
+	_lane_mat.set_shader_parameter("dim", float(lanes.strength))
+	_lane_mat.set_shader_parameter("inside", _inside_lane(eye, lanes))
 	var key := Vector3.ZERO
 	var moved := Vector2(eye.x, eye.z).distance_to(_lanes_center) > lane_reach_ft * 0.3
 	if key == _lanes_key and not moved and absf(turned) < deg_to_rad(4.0):
@@ -500,9 +520,8 @@ func _update_lanes(eye: Vector3) -> void:
 		_lane_queue.append({"lanes": lanes, "y": float(lanes.first) + n * gap, "along": here.dot(way)})
 
 
-## How far inside a lift lane's tunnel a point is (0 = outside, 1 = in it):
-## inside, every wall is seen side-on and they'd all glow, so the lanes dim
-## to Inside Glow, smoothly as you enter and leave.
+## How far inside a lift lane's tunnel a point is (0 = outside, 1 = in it),
+## changing smoothly as you enter and leave (see the Inside settings).
 func _inside_lane(eye: Vector3, lanes: Dictionary) -> float:
 	var gap: float = lanes.spacing
 	var depth: float = lanes.depth
@@ -627,6 +646,11 @@ uniform float speedup = 2.0;
 uniform float dim = 1.0;
 uniform float near_from = 25.0;
 uniform float near_to = 120.0;
+uniform float inside = 0.0;
+uniform float inside_wash = 0.12;
+uniform float inside_bands = 2.5;
+uniform float inside_near_from = 12.0;
+uniform float inside_near_to = 60.0;
 
 float pattern(float along, float around) {
 	float bands = smoothstep(0.55, 1.0, 0.5 + 0.5 * sin(along / band_ft * 6.2832));
@@ -648,8 +672,11 @@ void fragment() {
 	ALBEDO = tint.rgb;
 	// (Walls close by fade away, so from inside you see the tunnel ahead
 	// without it washing over the whole view.)
-	float near = smoothstep(near_from, near_to, length(VERTEX));
-	ALPHA = COLOR.a * (wall + edge * outline) * (0.45 + flow) * near * dim;
+	// From inside (see the Inside settings) the even glow is turned down, the
+	// bands up, and walls show much closer.
+	float near = smoothstep(mix(near_from, inside_near_from, inside), mix(near_to, inside_near_to, inside), length(VERTEX));
+	float glow = wall + edge * outline;
+	ALPHA = COLOR.a * glow * (mix(0.45, 0.45 * inside_wash, inside) + flow * mix(1.0, inside_bands, inside)) * near * dim;
 }
 """
 	return sh

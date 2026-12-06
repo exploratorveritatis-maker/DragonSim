@@ -99,6 +99,12 @@ func _ready() -> void:
 			trace += " %.1fs y%.0f" % [t2, fl.position_ft.y]
 	lines.append("   (drop: %s)" % trace)
 	lines.append("   dropped onto an island's top from 60 ft: %s; feet at %.0f ft, top at %.0f ft, the land below at %.0f ft" % ["standing on it" if fl.on_ground else "not landed", fl.position_ft.y - fl.hips_above_ground_ft, isl.top, wt.height_ft_quick(ic.x, ic.y)])
+	# The wind's cost per look-up, round the canyon (with all the posts).
+	var t0 := Time.get_ticks_usec()
+	for k in 2000:
+		var f: Dictionary = ar._frame(0, total * (k % 100) / 100.0)
+		wf.steady_at(ar._place(f, float(k % 7) / 7.0 - 0.5, 0.0))
+	lines.append("   wind look-up: %.1f microseconds each (in the canyon river)" % ((Time.get_ticks_usec() - t0) / 2000.0))
 	# --- 4. Pictures.
 	cam = Camera3D.new()
 	cam.far = 30000.0

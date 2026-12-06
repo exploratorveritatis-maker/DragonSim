@@ -805,13 +805,36 @@ func river_flow_at(pos_ft: Vector3) -> Vector3:
 	return v
 
 
+var _post_cells := {}
+var _post_cells_built := false
+const POST_CELL_FT := 1000.0
+
+
+## The spires and obstacles whose effect on the air could reach this point:
+## they're sorted once into squares 1000 ft across, by how far their wakes
+## reach, so each point only looks at the few near it.
+func _posts_near(p: Vector2) -> Array:
+	if not _post_cells_built:
+		_post_cells_built = true
+		for sp in _land_features().get("spires", []):
+			var c: Vector2 = sp.center
+			var reach: float = float(sp.radius_ft) * (2.0 + 2.0 * wake_length)
+			for cz in range(floori((c.y - reach) / POST_CELL_FT), floori((c.y + reach) / POST_CELL_FT) + 1):
+				for cx in range(floori((c.x - reach) / POST_CELL_FT), floori((c.x + reach) / POST_CELL_FT) + 1):
+					var key := Vector2i(cx, cz)
+					if not _post_cells.has(key):
+						_post_cells[key] = []
+					_post_cells[key].append(sp)
+	return _post_cells.get(Vector2i(floori(p.x / POST_CELL_FT), floori(p.y / POST_CELL_FT)), [])
+
+
 ## Bends the air (this velocity, feet per second, at this point) round any
 ## spire it's near - see the Around spires settings.
 func _around_spires(pos_ft: Vector3, v: Vector3) -> Vector3:
-	var spires: Array = _land_features().get("spires", [])
+	var p := Vector2(pos_ft.x, pos_ft.z)
+	var spires: Array = _posts_near(p)
 	if spires.is_empty():
 		return v
-	var p := Vector2(pos_ft.x, pos_ft.z)
 	for sp in spires:
 		var c: Vector2 = sp.center
 		var R: float = sp.radius_ft
@@ -908,42 +931,74 @@ func river_info(pos_ft: Vector3) -> Array:
 	var rivers: Array = all_rivers()
 	var best := none
 	var p := Vector2(pos_ft.x, pos_ft.z)
-	for ri in rivers.size():
+	# (Only the river pieces in this point's square: see _segments_near.)
+	for seg_ref in _segments_near(p, rivers):
+		var ri: int = seg_ref.x
+		var i: int = seg_ref.y
 		var r: Dictionary = rivers[ri]
-		var box: Rect2 = _river_box(ri, r)
-		if not box.has_point(p):
-			continue
 		var pts: PackedVector2Array = r.pts
-		var run := 0.0
-		for i in pts.size() - 1:
-			var a := pts[i]
-			var b := pts[i + 1]
-			var ab := b - a
-			var seg := ab.length()
-			if seg < 0.001:
-				continue
-			var t := clampf((p - a).dot(ab) / (seg * seg), 0.0, 1.0)
-			var hw: float = lerpf(r.half_width_ft[i], r.half_width_ft[i + 1], t)
-			# (How far from the river's middle line, signed: + = to the
-			# right of the way it flows.)
-			var off := p - (a + ab * t)
-			var across := off.length() * (1.0 if off.dot(Vector2(-ab.y, ab.x)) >= 0.0 else -1.0)
-			if absf(across) < hw:
-				var core: float = lerpf(r.core_ft[i], r.core_ft[i + 1], t)
-				var hh: float = lerpf(r.half_height_ft[i], r.half_height_ft[i + 1], t)
-				var u := across / hw
-				var v := (pos_ft.y - core) / hh
-				if absf(v) < 1.0:
-					# A flat core over the middle half, easing to nothing at
-					# the edges, top and bottom.
-					var k := (1.0 - smoothstep(0.5, 1.0, absf(u))) * (1.0 - smoothstep(0.5, 1.0, absf(v)))
-					if k > best[5]:
-						var mph: float = lerpf(r.speed_mph[i], r.speed_mph[i + 1], t)
-						var rise: float = r.core_ft[i + 1] - r.core_ft[i]
-						var way := Vector3(ab.x, rise, ab.y).normalized()
-						best = [way * mph * MPH * river_strength * k, ri, run + seg * t, u, v, k]
-			run += seg
+		var run: float = _river_runs[ri][i]
+		var a := pts[i]
+		var b := pts[i + 1]
+		var ab := b - a
+		var seg := ab.length()
+		if seg < 0.001:
+			continue
+		var t := clampf((p - a).dot(ab) / (seg * seg), 0.0, 1.0)
+		var hw: float = lerpf(r.half_width_ft[i], r.half_width_ft[i + 1], t)
+		# (How far from the river's middle line, signed: + = to the
+		# right of the way it flows.)
+		var off := p - (a + ab * t)
+		var across := off.length() * (1.0 if off.dot(Vector2(-ab.y, ab.x)) >= 0.0 else -1.0)
+		if absf(across) < hw:
+			var core: float = lerpf(r.core_ft[i], r.core_ft[i + 1], t)
+			var hh: float = lerpf(r.half_height_ft[i], r.half_height_ft[i + 1], t)
+			var u := across / hw
+			var v := (pos_ft.y - core) / hh
+			if absf(v) < 1.0:
+				# A flat core over the middle half, easing to nothing at
+				# the edges, top and bottom.
+				var k := (1.0 - smoothstep(0.5, 1.0, absf(u))) * (1.0 - smoothstep(0.5, 1.0, absf(v)))
+				if k > best[5]:
+					var mph: float = lerpf(r.speed_mph[i], r.speed_mph[i + 1], t)
+					var rise: float = r.core_ft[i + 1] - r.core_ft[i]
+					var way := Vector3(ab.x, rise, ab.y).normalized()
+					best = [way * mph * MPH * river_strength * k, ri, run + seg * t, u, v, k]
 	return best
+
+
+var _seg_cells := {}
+var _seg_version := -1
+var _river_runs: Array = []
+const SEG_CELL_FT := 800.0
+
+
+## The pieces of the air rivers (river, piece) that could reach this point:
+## every piece is sorted once (and again whenever the jets that follow the
+## wind are rebuilt) into squares 800 ft across, by how wide the river is
+## there, so a look-up only checks the few pieces near it.
+func _segments_near(p: Vector2, rivers: Array) -> Array:
+	if _seg_version != rivers_version:
+		_seg_version = rivers_version
+		_seg_cells.clear()
+		_river_runs.clear()
+		for ri in rivers.size():
+			var r: Dictionary = rivers[ri]
+			var pts: PackedVector2Array = r.pts
+			var runs := PackedFloat32Array([0.0])
+			for i in pts.size() - 1:
+				runs.append(runs[i] + pts[i].distance_to(pts[i + 1]))
+				var wide := maxf(r.half_width_ft[i], r.half_width_ft[i + 1]) + 5.0
+				var lo := pts[i].min(pts[i + 1]) - Vector2(wide, wide)
+				var hi := pts[i].max(pts[i + 1]) + Vector2(wide, wide)
+				for cz in range(floori(lo.y / SEG_CELL_FT), floori(hi.y / SEG_CELL_FT) + 1):
+					for cx in range(floori(lo.x / SEG_CELL_FT), floori(hi.x / SEG_CELL_FT) + 1):
+						var key := Vector2i(cx, cz)
+						if not _seg_cells.has(key):
+							_seg_cells[key] = []
+						_seg_cells[key].append(Vector2i(ri, i))
+			_river_runs.append(runs)
+	return _seg_cells.get(Vector2i(floori(p.x / SEG_CELL_FT), floori(p.y / SEG_CELL_FT)), [])
 
 
 var _river_boxes := {}
@@ -1211,21 +1266,6 @@ func _devils_at(pos_ft: Vector3, _ground: float, _full: Vector3) -> Vector3:
 	return out
 
 
-
-
-## The area a river covers (flat, feet), worked out once.
-func _river_box(ri: int, r: Dictionary) -> Rect2:
-	if _river_boxes.has(ri):
-		return _river_boxes[ri]
-	var pts: PackedVector2Array = r.pts
-	var box := Rect2(pts[0], Vector2.ZERO)
-	var widest := 0.0
-	for i in pts.size():
-		box = box.expand(pts[i])
-		widest = maxf(widest, r.half_width_ft[i])
-	box = box.grow(widest + 10.0)
-	_river_boxes[ri] = box
-	return box
 
 
 ## Mountain waves (see the Mountain waves settings): how fast the air rises
