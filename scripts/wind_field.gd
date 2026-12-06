@@ -247,6 +247,29 @@ func wind_at(pos_ft: Vector3) -> Vector3:
 	return main + g * 1.4 * gust_strength * (1.0 + lee_turbulence * rough) * size
 
 
+## Just the gust at a point (feet per second): how much faster, slower,
+## sideways or up and down the air is there than the steady wind, right now.
+## (The same gust blobs wind_at adds, without the land's rough-air boost;
+## for drawing them - see gust_orbs.gd.)
+func gust_at(pos_ft: Vector3) -> Vector3:
+	if not enabled or wind_mph <= 0.0 or gust_strength <= 0.0:
+		return Vector3.ZERO
+	var drift := -_from_dir(wind_from_deg) * wind_mph * MPH * time_s
+	var q := (pos_ft - drift) / gust_size_ft
+	var w := time_s / gust_change_seconds
+	var g := Vector3(_gust_x.get_noise_3d(q.x, q.y + w, q.z), _gust_y.get_noise_3d(q.x, q.y + w, q.z) * gust_vertical, _gust_z.get_noise_3d(q.x, q.y + w, q.z))
+	var main := main_wind_at(pos_ft)
+	return g * 1.4 * gust_strength * Vector2(main.x, main.z).length()
+
+
+## Which way the main wind is blowing right now (flat, unit length; zero
+## in still air).
+func wind_direction() -> Vector3:
+	var f := _main_full()
+	var flat := Vector3(f.x, 0.0, f.z)
+	return flat.normalized() if flat.length() > 0.001 else Vector3.ZERO
+
+
 ## The steady air at a point, without gusts (for the air sight): x, y, z =
 ## how it moves (feet per second), w = how fast the plain wind would be
 ## there without the land's shaping (to spot where it's sped up). Pass the
