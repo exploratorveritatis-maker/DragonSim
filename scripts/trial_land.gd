@@ -66,6 +66,33 @@ const WEST := Vector2(-0.70710678, 0.70710678)
 ## Rim to rim where it leaves the plateau (half a mile is 2640 ft).
 @export_range(300.0, 5000.0, 10.0) var canyon_width_exit_ft: float = 2640.0
 
+@export_group("Air rivers (daytime valley winds)")
+## On a sunny day the ground warms the air over the land, and air flows UP
+## the valleys toward the warm high ground, all day - "valley winds". Here
+## they make rivers of air you can ride: from over the lake, up the valley,
+## into the main crack and up it to its head; and from the hub out along the
+## northwest and south-southwest cracks. Each has a fast core, slowing toward
+## its edges, roughly in the lower middle of the crack (see wind_field.gd's
+## Air rivers settings for how strongly they blow in the game).
+## How fast the main river's core blows (mph): lake, valley, main crack.
+@export_range(0.0, 60.0, 0.5) var valley_wind_mph: float = 20.0
+## How fast the side rivers' cores blow (mph): the northwest and
+## south-southwest cracks.
+@export_range(0.0, 60.0, 0.5) var side_valley_wind_mph: float = 14.0
+## Where the core sits between a crack's floor and its rim (0 = floor,
+## 1 = rim).
+@export_range(0.05, 0.95, 0.05) var valley_wind_core_height: float = 0.35
+## How tall the river is, as a share of the crack's depth (the core is the
+## middle half of that; it slows to nothing at the top and bottom).
+@export_range(0.1, 1.0, 0.05) var valley_wind_thickness: float = 0.55
+## How wide the river is, as a share of the crack's width (rim to rim).
+@export_range(0.1, 1.0, 0.05) var valley_wind_width: float = 0.6
+## Out over the valley and lake (no crack walls): the river's width and
+## height (feet), and how high its middle is above the ground.
+@export_range(100.0, 5000.0, 10.0) var open_valley_wind_width_ft: float = 1400.0
+@export_range(50.0, 2000.0, 10.0) var open_valley_wind_thickness_ft: float = 300.0
+@export_range(20.0, 2000.0, 10.0) var open_valley_wind_height_ft: float = 200.0
+
 @export_group("Other cracks and the impact hub")
 ## Rim to rim of the other cracks.
 @export_range(150.0, 2000.0, 10.0) var side_crack_width_ft: float = 800.0
@@ -434,8 +461,82 @@ func wind_features() -> Dictionary:
 		# The northern range makes mountain waves (see wind_field.gd): its
 		# middle, the way square to it, its width and length, its top and
 		# the land at its foot (feet).
+		"rivers": _air_rivers(),
 		"waves": [{"center": mountain_mid / FT, "across": NORTH, "width_ft": 1500.0 / FT, "half_length_ft": 2800.0 * 1.2 / FT, "top_ft": mountain_height_ft + _base_ft(), "base_ft": _base_ft()}],
 	}
+
+
+## The air rivers (see the Air rivers settings), for the wind: each a line of
+## points along its middle (feet), in the way it flows, with at each point
+## the height of its core (feet), its half width and half height (feet) and
+## its core speed (mph - easing in at the start and out at the end).
+func _air_rivers() -> Array:
+	var out: Array = []
+	var main: Dictionary = cracks[0]
+	var mpts: PackedVector2Array = main.pts
+	var mw: PackedFloat32Array = main.w
+	var mfl: PackedFloat32Array = main.floor
+	# --- The main river: from over the lake, up the valley to the crack's
+	# mouth, then up the crack (its points reversed: mouth to head).
+	var pts := PackedVector2Array()
+	var core := PackedFloat32Array()
+	var hw := PackedFloat32Array()
+	var hh := PackedFloat32Array()
+	var mouth: Vector2 = mpts[mpts.size() - 1]
+	var lake_side := lake_center + (mouth - lake_center).normalized() * lake_radius * 0.2
+	var open_h := open_valley_wind_height_ft * FT
+	for k in 6:
+		var t := k / 6.0
+		var p := lake_side.lerp(mouth, t)
+		var ground := lerpf(lake_level, mfl[mfl.size() - 1], t)
+		pts.append(p)
+		core.append(ground + open_h)
+		hw.append(open_valley_wind_width_ft * FT * 0.5)
+		hh.append(open_valley_wind_thickness_ft * FT * 0.5)
+	for i in range(mpts.size() - 1, -1, -1):
+		_river_point(pts, core, hw, hh, mpts[i], mfl[i], mw[i])
+	out.append(_river_dict(pts, core, hw, hh, valley_wind_mph))
+	# --- The side rivers: from the hub out along the northwest and
+	# south-southwest cracks (cracks 1 and 2).
+	for ci in [1, 2]:
+		var c: Dictionary = cracks[ci]
+		var cp: PackedVector2Array = c.pts
+		var cw: PackedFloat32Array = c.w
+		var cf: PackedFloat32Array = c.floor
+		var sp := PackedVector2Array()
+		var sc := PackedFloat32Array()
+		var sw := PackedFloat32Array()
+		var sh := PackedFloat32Array()
+		for i in cp.size():
+			_river_point(sp, sc, sw, sh, cp[i], cf[i], cw[i])
+		out.append(_river_dict(sp, sc, sw, sh, side_valley_wind_mph))
+	return out
+
+
+## Adds one point of an air river in a crack: its middle over the crack's
+## middle, its core part way up from the floor, its size a share of the
+## crack's (see the Air rivers settings). (Metres in, metres stored.)
+func _river_point(pts: PackedVector2Array, core: PackedFloat32Array, hw: PackedFloat32Array, hh: PackedFloat32Array, p: Vector2, floor_m: float, half_w: float) -> void:
+	var depth := maxf(rim - floor_m, 30.0)
+	pts.append(p)
+	core.append(floor_m + depth * valley_wind_core_height)
+	hw.append(maxf(half_w * valley_wind_width, 30.0))
+	hh.append(maxf(depth * valley_wind_thickness * 0.5, 15.0))
+
+
+## One air river, in feet, with its speed easing in over the first tenth of
+## its length and out over the last tenth.
+func _river_dict(pts: PackedVector2Array, core: PackedFloat32Array, hw: PackedFloat32Array, hh: PackedFloat32Array, mph: float) -> Dictionary:
+	var ts := _ts(pts)
+	var ft_pts := PackedVector2Array()
+	var speed := PackedFloat32Array()
+	for i in pts.size():
+		ft_pts.append(pts[i] / FT)
+		core[i] /= FT
+		hw[i] /= FT
+		hh[i] /= FT
+		speed.append(mph * smoothstep(0.0, 0.1, ts[i]) * (1.0 - smoothstep(0.9, 1.0, ts[i])))
+	return {"pts": ft_pts, "core_ft": core, "half_width_ft": hw, "half_height_ft": hh, "speed_mph": speed}
 
 
 ## The lowland's height near the mountains' foot (feet), for the waves.

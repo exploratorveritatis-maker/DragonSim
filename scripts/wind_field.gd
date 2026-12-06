@@ -161,6 +161,18 @@ var sun: DirectionalLight3D = null
 ## third).
 @export_range(100.0, 5000.0, 50.0) var convergence_height_ft: float = 1200.0
 
+@export_group("Air rivers")
+## Rivers of air: streams with a fast core, slowing to nothing at their
+## edges, that carry you along over the ground like a boat on a river. The
+## land says where they run (on the trial: daytime valley winds flowing up
+## the valley and cracks - see trial_land.gd's Air rivers settings). They
+## blow even with no main wind. Your airspeed doesn't change inside one; the
+## ground goes by faster (or slower, against it).
+@export var air_rivers := true
+## How strongly they blow, as a share of the speeds the land gives them
+## (1 = as given; 0.5 = half).
+@export_range(0.0, 3.0, 0.05) var river_strength: float = 1.0
+
 @export_group("Mountain waves")
 ## Strong wind blowing across a mountain range sets the air bouncing behind
 ## it in big, smooth waves, like water behind a rock in a stream: past the
@@ -260,8 +272,11 @@ func _warm_up() -> void:
 ## The air's movement at this point (feet, in the same space as the flight's
 ## position_ft): which way and how fast, in feet per second.
 func wind_at(pos_ft: Vector3) -> Vector3:
-	if not enabled or wind_mph <= 0.0:
+	if not enabled:
 		return Vector3.ZERO
+	if wind_mph <= 0.0:
+		# (No main wind: only the air rivers, which blow regardless.)
+		return rivers_at(pos_ft)
 	var full := _main_full()
 	var ground := _ground_ft(pos_ft)
 	var main := full * _height_factor(pos_ft.y - ground)
@@ -346,8 +361,11 @@ func wind_direction() -> Vector3:
 ## there without the land's shaping (to spot where it's sped up). Pass the
 ## ground's height there if you know it (or NAN to look it up).
 func steady_at(pos_ft: Vector3, ground_ft: float = NAN) -> Vector4:
-	if not enabled or wind_mph <= 0.0:
+	if not enabled:
 		return Vector4.ZERO
+	if wind_mph <= 0.0:
+		var rv := rivers_at(pos_ft)
+		return Vector4(rv.x, rv.y, rv.z, 0.0)
 	var full := _main_full()
 	var ground := _ground_ft(pos_ft) if is_nan(ground_ft) else ground_ft
 	var main := full * _height_factor(pos_ft.y - ground)
@@ -437,6 +455,10 @@ func _shape(pos_ft: Vector3, ground: float, full: Vector3, main: Vector3) -> Vec
 	up += water.y
 	rough += water.w
 	last_rough = clampf(rough, 0.0, 1.5)
+	if air_rivers:
+		var river := rivers_at(pos_ft)
+		flat += Vector3(river.x, 0.0, river.z)
+		up += river.y
 	return Vector4(flat.x, main.y + up, flat.z, last_rough)
 
 
@@ -600,6 +622,80 @@ func _water_at(pos_ft: Vector3, ground: float, full: Vector3 = Vector3.ZERO) -> 
 			out.w += spread / maxf(waterfall_downdraft_fps * 0.6, 0.01)
 		out.w += exp(-pow(d / (r * 1.5), 2.0))
 	return out
+
+
+## The air rivers (see the Air rivers settings): how the rivers move the air
+## at this point (feet per second; zero outside them).
+func rivers_at(pos_ft: Vector3) -> Vector3:
+	var info := river_info(pos_ft)
+	return info[0]
+
+
+## Where a point is in the air rivers: [flow (feet per second), which river
+## (-1 = none), how far along it (feet), how far across from its middle
+## (-1..1 of its half width, + = right of the way it flows), how far up from
+## its core (-1..1 of its half height), how strong there (0..1)].
+func river_info(pos_ft: Vector3) -> Array:
+	var none := [Vector3.ZERO, -1, 0.0, 0.0, 0.0, 0.0]
+	if not enabled or not air_rivers or river_strength <= 0.0:
+		return none
+	var rivers: Array = _land_features().get("rivers", [])
+	var best := none
+	var p := Vector2(pos_ft.x, pos_ft.z)
+	for ri in rivers.size():
+		var r: Dictionary = rivers[ri]
+		var box: Rect2 = _river_box(ri, r)
+		if not box.has_point(p):
+			continue
+		var pts: PackedVector2Array = r.pts
+		var run := 0.0
+		for i in pts.size() - 1:
+			var a := pts[i]
+			var b := pts[i + 1]
+			var ab := b - a
+			var seg := ab.length()
+			if seg < 0.001:
+				continue
+			var t := clampf((p - a).dot(ab) / (seg * seg), 0.0, 1.0)
+			var hw: float = lerpf(r.half_width_ft[i], r.half_width_ft[i + 1], t)
+			# (How far from the river's middle line, signed: + = to the
+			# right of the way it flows.)
+			var off := p - (a + ab * t)
+			var across := off.length() * (1.0 if off.dot(Vector2(-ab.y, ab.x)) >= 0.0 else -1.0)
+			if absf(across) < hw:
+				var core: float = lerpf(r.core_ft[i], r.core_ft[i + 1], t)
+				var hh: float = lerpf(r.half_height_ft[i], r.half_height_ft[i + 1], t)
+				var u := across / hw
+				var v := (pos_ft.y - core) / hh
+				if absf(v) < 1.0:
+					# A flat core over the middle half, easing to nothing at
+					# the edges, top and bottom.
+					var k := (1.0 - smoothstep(0.5, 1.0, absf(u))) * (1.0 - smoothstep(0.5, 1.0, absf(v)))
+					if k > best[5]:
+						var mph: float = lerpf(r.speed_mph[i], r.speed_mph[i + 1], t)
+						var rise: float = r.core_ft[i + 1] - r.core_ft[i]
+						var way := Vector3(ab.x, rise, ab.y).normalized()
+						best = [way * mph * MPH * river_strength * k, ri, run + seg * t, u, v, k]
+			run += seg
+	return best
+
+
+var _river_boxes := {}
+
+
+## The area a river covers (flat, feet), worked out once.
+func _river_box(ri: int, r: Dictionary) -> Rect2:
+	if _river_boxes.has(ri):
+		return _river_boxes[ri]
+	var pts: PackedVector2Array = r.pts
+	var box := Rect2(pts[0], Vector2.ZERO)
+	var widest := 0.0
+	for i in pts.size():
+		box = box.expand(pts[i])
+		widest = maxf(widest, r.half_width_ft[i])
+	box = box.grow(widest + 10.0)
+	_river_boxes[ri] = box
+	return box
 
 
 ## Mountain waves (see the Mountain waves settings): how fast the air rises

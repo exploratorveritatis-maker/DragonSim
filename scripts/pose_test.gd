@@ -26,6 +26,7 @@ const WorldTerrainScript := preload("res://scripts/world_terrain.gd")
 const AttitudeIndicatorScript := preload("res://scripts/attitude_indicator.gd")
 const WindFieldScript := preload("res://scripts/wind_field.gd")
 const WindStreaksScript := preload("res://scripts/wind_streaks.gd")
+const AirRiversScript := preload("res://scripts/air_rivers.gd")
 const SpeedLinesScript := preload("res://scripts/speed_lines.gd")
 const AirSightScript := preload("res://scripts/air_sight.gd")
 const GustOrbsScript := preload("res://scripts/gust_orbs.gd")
@@ -35,6 +36,7 @@ var world_terrain      # the land (world_terrain.gd, using the Terrain3D add-on)
 var wind               # the moving air (wind_field.gd)
 var wind_streaks       # the lines that show rising and sinking air (wind_streaks.gd)
 var speed_lines        # the lines that streak past him at speed (speed_lines.gd)
+var air_rivers         # the rivers of air you can ride, drawn as flowing light (air_rivers.gd)
 var wave_streaks      # the long swooping trails through mountain waves (wind_streaks.gd)
 var dive_lines         # the orange lines showing his dive boost (speed_lines.gd)
 var wind_lines         # the cyan lines showing his wind boost (speed_lines.gd)
@@ -50,6 +52,11 @@ var tilt_field        # a PenField
 ## On the plateau trial, how high above the rim he starts (feet). He starts
 ## at the head of the main crack, facing down the canyon.
 @export_range(10.0, 3000.0, 10.0) var trial_start_height_ft: float = 120.0
+## The old drifting wind trails (the arcs showing where the air itself
+## drifts, and the mountain-wave trails). Off: they showed where the air goes
+## rather than where flying gains, so the air rivers, the glows and the
+## boost lines took over. Tick to bring them back.
+@export var show_drift_trails := false
 
 var pen_label: Label
 var sun_light: DirectionalLight3D
@@ -126,6 +133,15 @@ func _ready() -> void:
 	wave_streaks.show_from_fps = 2.0
 	wave_streaks.width_ft = 4.0
 	add_child(wave_streaks)
+	if not show_drift_trails:
+		for trails in [wind_streaks, wave_streaks]:
+			trails.visible = false
+			trails.set_process(false)
+	# The rivers of air you can ride, as streams of flowing light.
+	air_rivers = AirRiversScript.new()
+	air_rivers.name = "AirRivers"
+	air_rivers.wind_field = wind
+	add_child(air_rivers)
 	gust_orbs = GustOrbsScript.new()
 	gust_orbs.name = "GustOrbs"
 	gust_orbs.wind_field = wind
