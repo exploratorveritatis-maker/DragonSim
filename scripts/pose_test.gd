@@ -35,6 +35,9 @@ var world_terrain      # the land (world_terrain.gd, using the Terrain3D add-on)
 var wind               # the moving air (wind_field.gd)
 var wind_streaks       # the lines that show rising and sinking air (wind_streaks.gd)
 var speed_lines        # the lines that streak past him at speed (speed_lines.gd)
+var wave_streaks      # the long swooping trails through mountain waves (wind_streaks.gd)
+var dive_lines         # the orange lines showing his dive boost (speed_lines.gd)
+var wind_lines         # the cyan lines showing his wind boost (speed_lines.gd)
 var air_sight          # the glows showing useful currents far around (air_sight.gd)
 var gust_orbs          # orbs of light tumbling at the fronts of gusts (gust_orbs.gd)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
@@ -108,6 +111,21 @@ func _ready() -> void:
 	wind_streaks.name = "WindStreaks"
 	wind_streaks.wind_field = wind
 	add_child(wind_streaks)
+	# A second set just for mountain waves: long trails swooping up and down
+	# through the waves behind the mountains, seen from far off.
+	wave_streaks = WindStreaksScript.new()
+	wave_streaks.name = "WaveStreaks"
+	wave_streaks.wind_field = wind
+	wave_streaks.waves_only = true
+	wave_streaks.count = 40
+	wave_streaks.far_spread_ft = 9000.0
+	wave_streaks.spread_ft = 400.0
+	wave_streaks.trail_length_ft = 3000.0
+	wave_streaks.trail_points = 48
+	wave_streaks.max_life_seconds = 40.0
+	wave_streaks.show_from_fps = 2.0
+	wave_streaks.width_ft = 4.0
+	add_child(wave_streaks)
 	gust_orbs = GustOrbsScript.new()
 	gust_orbs.name = "GustOrbs"
 	gust_orbs.wind_field = wind
@@ -120,6 +138,29 @@ func _ready() -> void:
 	speed_lines.name = "SpeedLines"
 	speed_lines.flight = flight
 	add_child(speed_lines)
+	# The coloured boost lines beside the white ones: orange for the dive
+	# boost, silvery cyan (like the gust orbs) for the wind boost.
+	dive_lines = SpeedLinesScript.new()
+	dive_lines.name = "DiveBoostLines"
+	dive_lines.kind = 1
+	dive_lines.count = 40
+	dive_lines.colour = Color(1.0, 0.5, 0.15)
+	dive_lines.opacity = 0.55
+	dive_lines.thickness_ft = 0.1
+	dive_lines.flight = flight
+	add_child(dive_lines)
+	wind_lines = SpeedLinesScript.new()
+	wind_lines.name = "WindBoostLines"
+	wind_lines.kind = 2
+	wind_lines.count = 40
+	wind_lines.colour = Color(0.55, 0.95, 1.0)
+	wind_lines.opacity = 0.55
+	wind_lines.thickness_ft = 0.1
+	# (The wind's gifts are smaller than a dive's: all the lines by 6 mph.)
+	wind_lines.boost_from_mph = 1.0
+	wind_lines.boost_full_mph = 6.0
+	wind_lines.flight = flight
+	add_child(wind_lines)
 	target = _make_target()
 	cam = OrbitCamera.new()
 	add_child(cam)

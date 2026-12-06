@@ -12,6 +12,14 @@ extends Node3D
 ## turn, a tight one in a hard turn, straight when he's flying straight.
 ## Below From Mph there are none; they fade in up to Full Mph.
 ##
+## Kind sets what they show. SPEED (the white lines): his airspeed. DIVE
+## BOOST and WIND BOOST (coloured sets, added beside the white ones): the
+## free speed he has from diving, or from the wind (a gust hit head-on, or
+## the swoop of dynamic soaring) - see Flight's Boosts settings. For these,
+## how many lines there are shows how strong the boost is, from none at
+## Boost From Mph to all of them at Boost Full Mph, tapering off as the
+## boost fades. They follow the same bent path as the white lines.
+##
 ## Each line is drawn as a few short straight pieces (Pieces Per Line), so it
 ## can bend. Set flight (the scene does). Kept light for phones: one mesh
 ## drawn many times (a MultiMesh).
@@ -20,6 +28,10 @@ extends Node3D
 const FT := 0.3048     # meters per foot
 const MPH := 1.46667   # feet per second in one mile per hour
 
+## What these lines show: his speed (the white lines), his dive boost, or
+## his wind boost.
+@export_enum("Speed", "Dive Boost", "Wind Boost") var kind: int = 0
+
 @export_group("How many and where")
 ## How many lines there are at most.
 @export_range(0, 400, 5) var count: int = 70
@@ -27,6 +39,10 @@ const MPH := 1.46667   # feet per second in one mile per hour
 @export_range(0.0, 200.0, 1.0) var from_mph: float = 45.0
 ## At this airspeed (mph) and faster, the lines are at their brightest.
 @export_range(1.0, 300.0, 1.0) var full_mph: float = 100.0
+## (Dive Boost and Wind Boost only:) below this much boost (mph), no lines ...
+@export_range(0.0, 50.0, 0.5) var boost_from_mph: float = 2.0
+## ... and with this much (mph) or more, all of them.
+@export_range(1.0, 100.0, 0.5) var boost_full_mph: float = 15.0
 ## How far around his path the lines appear: nearest (feet) ...
 @export_range(1.0, 100.0, 1.0) var near_ft: float = 10.0
 ## ... and furthest (feet).
@@ -120,6 +136,10 @@ func _process(delta: float) -> void:
 	var air: Vector3 = flight.air_velocity     # feet per second
 	var air_fps := air.length()
 	var strength := clampf((air_fps / MPH - from_mph) / maxf(full_mph - from_mph, 1.0), 0.0, 1.0)
+	if kind != 0:
+		# The boost sets how many lines (and they're at full brightness).
+		var boost: float = flight.dive_boost_mph if kind == 1 else flight.wind_boost_mph
+		strength = clampf((boost - boost_from_mph) / maxf(boost_full_mph - boost_from_mph, 0.1), 0.0, 1.0)
 	var me: Vector3 = flight.position_ft * FT
 	var dir: Vector3 = flight.nose_dir
 	# His turn rate, from how far his nose swung since last frame.
@@ -168,7 +188,8 @@ func _process(delta: float) -> void:
 		# before it's gone behind him.
 		var t := clampf((_along[i] + 20.0) / (ahead_ft + 20.0), 0.0, 1.0)
 		var c := colour
-		c.a = opacity * strength * clampf(t * 6.0, 0.0, 1.0) * clampf((1.0 - t) * 4.0, 0.0, 1.0)
+		var bright := strength if kind == 0 else 1.0
+		c.a = opacity * bright * clampf(t * 6.0, 0.0, 1.0) * clampf((1.0 - t) * 4.0, 0.0, 1.0)
 		# The line's pieces, front to back, each laid along the bent path.
 		var a := _on_path(me, dir, offset, bend, _along[i])
 		for j in _pieces:

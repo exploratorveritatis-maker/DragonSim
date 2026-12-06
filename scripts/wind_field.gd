@@ -109,6 +109,17 @@ const MPH := 1.46667   # feet per second in one mile per hour
 ## Extra gustiness in sinking air behind ridges, and where canyons meet (0 =
 ## none; 1 = gusts up to twice as strong there).
 @export_range(0.0, 3.0, 0.05) var lee_turbulence: float = 1.0
+## Behind a cliff or ridge (downwind of it, below its top), the wall shelters
+## the air: how much calmer it is there (0 = not at all, 1 = dead calm right
+## behind a sheer cliff). Above the top the wind blows at full strength, so
+## at the rim's height there's a sharp change from fast wind to calm air -
+## the layer the swoop (dynamic soaring) uses: dive from the fast wind down
+## into the calm, turn, and climb back up into the wind for a burst of speed.
+@export_range(0.0, 1.0, 0.05) var lee_shelter: float = 0.8
+## How thick that layer is (feet): from calm to full wind over this height,
+## centred on the top of the wall upwind. Thinner = a sharper, stronger
+## swoop.
+@export_range(10.0, 500.0, 5.0) var shear_layer_ft: float = 80.0
 
 @export_group("Thermals")
 ## Thermals on or off.
@@ -140,6 +151,38 @@ var sun: DirectionalLight3D = null
 @export_range(0.0, 10.0, 0.1) var lake_sink_fps: float = 1.5
 ## The breeze blowing off a lake onto its shore, low down (mph).
 @export_range(0.0, 30.0, 0.5) var lake_breeze_mph: float = 5.0
+## Where the lake breeze runs head-on into the main wind (the shore the wind
+## blows from), the two meet and the air is forced up in a long line: a
+## convergence line, which you can ride like a ridge with no cliff. How fast
+## it rises at its strongest (feet per second, with the main wind at least
+## as strong as the breeze).
+@export_range(0.0, 40.0, 0.5) var convergence_lift_fps: float = 10.0
+## How high the convergence line's rising air reaches (feet, to about a
+## third).
+@export_range(100.0, 5000.0, 50.0) var convergence_height_ft: float = 1200.0
+
+@export_group("Mountain waves")
+## Strong wind blowing across a mountain range sets the air bouncing behind
+## it in big, smooth waves, like water behind a rock in a stream: past the
+## sinking air just behind the range, a band of smooth rising air, then
+## sinking, then rising again, each further downwind and a little weaker.
+## The rising bands reach far higher than thermals. These settings shape
+## them. (Only behind ranges the land marks as wave-makers - the trial's
+## northern mountains - and only the part of the wind blowing across the
+## range counts.)
+@export var mountain_waves := true
+## How strong the waves are: how fast the air rises in a wave's rising band,
+## as a share of the wind's speed across the range.
+@export_range(0.0, 2.0, 0.05) var wave_strength: float = 0.6
+## The distance from one rising band to the next (feet) in a 10 mph wind
+## across the range; stronger wind stretches them further apart. (Real waves
+## are often 2 to 6 miles apart; shorter suits the game's scale.)
+@export_range(500.0, 30000.0, 100.0) var wave_length_ft: float = 4000.0
+## How far downwind the waves carry on (feet, to about a third of their
+## strength).
+@export_range(1000.0, 100000.0, 500.0) var wave_reach_ft: float = 16000.0
+## How high above the range's top the waves reach (feet, to about a third).
+@export_range(500.0, 20000.0, 100.0) var wave_height_ft: float = 4000.0
 ## How fast the cold air plunges down beside a waterfall (feet per second).
 @export_range(0.0, 60.0, 0.5) var waterfall_downdraft_fps: float = 15.0
 
@@ -262,6 +305,34 @@ func gust_at(pos_ft: Vector3) -> Vector3:
 	return g * 1.4 * gust_strength * Vector2(main.x, main.z).length()
 
 
+## A quick look at the gust at a point (feet per second): how much faster
+## than the steady wind it blows along the wind's direction, taking the wind
+## at full strength (the ground's slowing isn't looked up, which is the slow
+## part). For drawing lots of gust markers cheaply - see gust_orbs.gd.
+func gust_along_quick(pos_ft: Vector3) -> float:
+	if not enabled or wind_mph <= 0.0 or gust_strength <= 0.0:
+		return 0.0
+	var full := _main_full()
+	var flat := Vector2(full.x, full.z)
+	var size := flat.length()
+	if size < 0.001:
+		return 0.0
+	var drift := -_from_dir(wind_from_deg) * wind_mph * MPH * time_s
+	var q := (pos_ft - drift) / gust_size_ft
+	var w := time_s / gust_change_seconds
+	var g := Vector2(_gust_x.get_noise_3d(q.x, q.y + w, q.z), _gust_z.get_noise_3d(q.x, q.y + w, q.z))
+	return g.dot(flat / size) * 1.4 * gust_strength * size
+
+
+## How fast the gust blobs themselves are carried along (feet per second):
+## along the starting wind direction at Wind Mph. (The air inside a gust
+## moves faster than this; the gust as a whole moves at this speed.)
+func gust_drift_velocity() -> Vector3:
+	if not enabled:
+		return Vector3.ZERO
+	return -_from_dir(wind_from_deg) * wind_mph * MPH
+
+
 ## Which way the main wind is blowing right now (flat, unit length; zero
 ## in still air).
 func wind_direction() -> Vector3:
@@ -350,10 +421,18 @@ func _shape(pos_ft: Vector3, ground: float, full: Vector3, main: Vector3) -> Vec
 		var near_rise := 1.0 if fall_d == INF else (0.0 if rise_d == INF else fall_d / (rise_d + fall_d))
 		up = ridge_lift * full_speed * (lift * near_rise - 0.8 * sheltered * (1.0 - near_rise))
 		rough += sheltered
+		# Sheltered behind the wall: calm below its top, full wind above,
+		# changing sharply across the layer at the top (see Lee Shelter).
+		if lee_shelter > 0.0 and fall > 0.0:
+			var below := 1.0 - smoothstep(fall_top - shear_layer_ft * 0.5, fall_top + shear_layer_ft * 0.5, pos_ft.y)
+			var steep := clampf(fall / sqrt(1.0 + fall * fall) * 1.5, 0.0, 1.0)
+			flat *= 1.0 - lee_shelter * steep * below * (1.0 - near_rise)
 	# --- Thermals, lakes and waterfalls.
 	if thermals and thermal_strength_fps > 0.0:
 		up += _thermals_at(pos_ft, full)
-	var water := _water_at(pos_ft, ground)
+	var water := _water_at(pos_ft, ground, full)
+	if mountain_waves:
+		up += _waves_at(pos_ft, full)
 	flat += Vector3(water.x, 0.0, water.z)
 	up += water.y
 	rough += water.w
@@ -473,7 +552,7 @@ func _over_water(x: float, z: float) -> bool:
 
 ## What lakes and waterfalls do to the air here: x, z = the breeze, y = up
 ## or down, w = rough air.
-func _water_at(pos_ft: Vector3, ground: float) -> Vector4:
+func _water_at(pos_ft: Vector3, ground: float, full: Vector3 = Vector3.ZERO) -> Vector4:
 	var f := _land_features()
 	if f.is_empty():
 		return Vector4.ZERO
@@ -495,6 +574,15 @@ func _water_at(pos_ft: Vector3, ground: float) -> Vector4:
 		out.z += out_dir.y * breeze
 		# Rising air where the breeze runs into the land beyond the shore.
 		out.y += lake_breeze_mph * MPH * 0.4 * exp(-pow((q - 1.35) / 0.2, 2.0)) * exp(-above / 600.0)
+		# The convergence line: on the shore the main wind blows from, the
+		# breeze meets it head-on and the air between them is forced up, in
+		# a line just inland, reaching high. (On the other shores the breeze
+		# just blows along with the wind.)
+		var wind_flat := Vector2(full.x, full.z)
+		if convergence_lift_fps > 0.0 and wind_flat.length() > 0.5 and out_dir != Vector2.ZERO:
+			var head_on := clampf(-out_dir.dot(wind_flat.normalized()), 0.0, 1.0)
+			var meet := clampf(wind_flat.length() / maxf(lake_breeze_mph * MPH, 0.5), 0.0, 1.0)
+			out.y += convergence_lift_fps * head_on * meet * exp(-pow((q - 1.3) / 0.12, 2.0)) * exp(-above / convergence_height_ft)
 	for fall in f.get("downdrafts", []):
 		var d := p.distance_to(fall.center)
 		var r: float = fall.radius_ft
@@ -512,6 +600,40 @@ func _water_at(pos_ft: Vector3, ground: float) -> Vector4:
 			out.w += spread / maxf(waterfall_downdraft_fps * 0.6, 0.01)
 		out.w += exp(-pow(d / (r * 1.5), 2.0))
 	return out
+
+
+## Mountain waves (see the Mountain waves settings): how fast the air rises
+## (+) or sinks (-) at this point from the waves behind the land's
+## wave-making ranges (feet per second).
+func _waves_at(pos_ft: Vector3, full: Vector3) -> float:
+	var total := 0.0
+	var p := Vector2(pos_ft.x, pos_ft.z)
+	for r in _land_features().get("waves", []):
+		var across: Vector2 = r.across   # unit, square to the range
+		var u := Vector2(full.x, full.z).dot(across)
+		if absf(u) < 1.0:
+			continue
+		var downwind := across * signf(u)
+		var rel: Vector2 = p - r.center
+		# Past the crest, downwind (the lee slope first, then the waves).
+		var d := rel.dot(downwind) - float(r.width_ft) * 0.5
+		if d <= 0.0:
+			continue
+		var along := rel.dot(Vector2(-across.y, across.x))
+		var side := 1.0 - smoothstep(float(r.half_length_ft) * 0.7, float(r.half_length_ft) * 1.2, absf(along))
+		if side <= 0.0:
+			continue
+		var speed := absf(u)
+		var lam := wave_length_ft * maxf(speed / (10.0 * MPH), 0.5)
+		# Sinking just behind the range, rising half a wave further on, and
+		# so on, weakening downwind.
+		var wave := -sin(TAU * d / lam) * exp(-d / wave_reach_ft)
+		# From a little above the ground up past the range's top, fading out
+		# above.
+		var top: float = r.top_ft
+		var env := smoothstep(r.base_ft + 200.0, r.base_ft + 1200.0, pos_ft.y) * exp(-maxf(pos_ft.y - top, 0.0) / wave_height_ft)
+		total += wave_strength * speed * wave * env * side
+	return total
 
 
 ## The ground's height near a point (feet), blended from the patches round

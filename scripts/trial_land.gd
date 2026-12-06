@@ -431,7 +431,16 @@ func wind_features() -> Dictionary:
 	return {
 		"water": [{"center": lake_center / FT, "radius_ft": lake_radius / FT, "level_ft": lake_level / FT}],
 		"downdrafts": [{"center": wall / FT, "top_ft": rim / FT - 100.0, "bottom_ft": floor_ft, "radius_ft": 140.0}],
+		# The northern range makes mountain waves (see wind_field.gd): its
+		# middle, the way square to it, its width and length, its top and
+		# the land at its foot (feet).
+		"waves": [{"center": mountain_mid / FT, "across": NORTH, "width_ft": 1500.0 / FT, "half_length_ft": 2800.0 * 1.2 / FT, "top_ft": mountain_height_ft + _base_ft(), "base_ft": _base_ft()}],
 	}
+
+
+## The lowland's height near the mountains' foot (feet), for the waves.
+func _base_ft() -> float:
+	return hill_height_ft * 0.5
 
 
 ## Adds the water: the rivers as ribbons on their channels, and the lake.

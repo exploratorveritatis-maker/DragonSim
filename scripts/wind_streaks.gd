@@ -27,11 +27,22 @@ extends Node3D
 ## The ordinary wind isn't shown here (that's the arrow beside the attitude
 ## dial), and gusts are left out so the trails are clean.
 ##
+## WAVES ONLY: a second set of these (set up by the scene) shows mountain
+## waves: long trails started only where the waves are, that ride straight
+## through the calm between a wave's rising and sinking bands, so each one
+## swoops up and down with the waves - a swarm of swooping lines behind the
+## mountains.
+##
 ## Set wind_field (the scene does). The trails are rebuilt each frame as one
 ## mesh (cheap for a few dozen trails).
 ## ---------------------------------------------------------------------------
 
 const FT := 0.3048   # meters per foot
+
+## Show only the mountain waves (see above): trails start only where the
+## waves rise or sink at least Show From Fps, and don't stop in the calm
+## between bands.
+@export var waves_only := false
 
 @export_group("How many and where")
 ## How many trails at most.
@@ -142,7 +153,7 @@ func _process(delta: float) -> void:
 			var next := head + air * speedup * delta
 			# Calm air (the current has broken up), into the ground, too old
 			# or too far away: it stops and fades.
-			t.calm = t.calm + delta if absf(a.y) < break_up_fps else 0.0
+			t.calm = t.calm + delta if absf(a.y) < break_up_fps and not waves_only else 0.0
 			var ground: float = wind_field._ground_near(next.x, next.z)
 			if t.calm > break_up_seconds or next.y < ground + 3.0 or t.age > max_life_seconds or next.distance_to(eye) > far * 1.3:
 				t.fade = 0.0
@@ -176,6 +187,9 @@ func _process(delta: float) -> void:
 		if q.y < ground + 20.0:
 			q.y = ground + 20.0 + _rng.randf() * 300.0
 		var a: Vector4 = wind_field.steady_at(q)
+		if waves_only:
+			# (Only the waves' share of the rising or sinking counts here.)
+			a.y = wind_field._waves_at(q, wind_field._main_full())
 		if absf(a.y) < show_from_fps:
 			continue
 		# Stronger currents start trails more often (see Gentle Share).
@@ -185,7 +199,7 @@ func _process(delta: float) -> void:
 		# Back up along the air a little, to start where the current begins.
 		var start := q
 		var back := 0.0
-		while back < start_upstream_seconds:
+		while back < start_upstream_seconds and not waves_only:
 			var b: Vector4 = wind_field.steady_at(start)
 			if absf(b.y) < break_up_fps:
 				break

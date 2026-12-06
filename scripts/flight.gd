@@ -501,6 +501,25 @@ var flying := true
 ## about 4 ft). The lean is measured across this.
 @export_range(0.5, 20.0, 0.25) var slope_stance_half_width_ft: float = 4.0
 
+@export_group("Boosts (for the boost speed lines)")
+## Two kinds of free speed are tracked, so the speed lines can show them:
+##   - DIVE BOOST: airspeed he gained while descending (gravity's gift), less
+##     what he's spent since climbing. It fades away over Dive Boost Fade
+##     Seconds once he stops adding to it.
+##   - WIND BOOST: airspeed the air itself handed him - a gust hitting him
+##     head-on, or flying from calm air into a faster wind (the swoop of
+##     dynamic soaring). It fades over Wind Boost Fade Seconds.
+## Neither changes how he flies; they're measurements of what the physics
+## already did.
+## How long the dive boost takes to fade away once he stops gaining it
+## (seconds, to about a third).
+@export_range(0.2, 20.0, 0.1) var dive_boost_fade_seconds: float = 3.0
+## Descending or climbing counts once his path through the air points at
+## least this far down or up (degrees).
+@export_range(0.0, 30.0, 0.5) var dive_boost_from_deg: float = 5.0
+## How long the wind boost takes to fade away (seconds, to about a third).
+@export_range(0.1, 20.0, 0.1) var wind_boost_fade_seconds: float = 1.5
+
 @export_group("Landing")
 ## Ground effect: within this height of the ground (feet; about his
 ## wingspan), his wings get extra lift and less drag, the cushion of air that
@@ -581,6 +600,13 @@ var wind_ft := Vector3.ZERO
 var air_velocity: Vector3:
 	get:
 		return velocity - wind_ft
+## Free speed he has right now (mph; see the Boosts settings): from diving,
+## and from the wind (gusts and the swoop).
+var dive_boost_mph := 0.0
+var wind_boost_mph := 0.0
+var _wind_before := Vector3.ZERO   # the wind where he was last frame (feet/s)
+var _wind_before_ok := false
+var _air_speed_start := 0.0        # his airspeed at the start of this frame (feet/s)
 ## The corkscrew in progress: -1 = spiralling left, 1 = right, 0 = none.
 var corkscrew_side := 0
 var corkscrew_rolled_deg := 0.0   # how far round the corkscrew he has rolled
@@ -751,6 +777,9 @@ func start_corkscrew(side: int) -> void:
 
 
 func restart() -> void:
+	dive_boost_mph = 0.0
+	wind_boost_mph = 0.0
+	_wind_before_ok = false
 	if fallen:
 		fallen = false
 		rig.stop_ragdoll()
@@ -831,6 +860,8 @@ func _process(delta: float) -> void:
 	if wind_field != null and not on_ground:
 		wind_ft = wind_field.wind_at(position_ft) * clampf(_air_time / 0.5, 0.0, 1.0)
 	velocity -= wind_ft
+	_wind_boost(delta)
+	_air_speed_start = velocity.length()
 	_read_body(f)
 	_update_hanging(f)
 	_read_wing_shape(f)
@@ -852,7 +883,42 @@ func _process(delta: float) -> void:
 	rig.ground_amount = 1.0 if on_ground else 0.0
 	rig.ground_speed_mph = Vector3(velocity.x, 0.0, velocity.z).length() / MPH if on_ground else 0.0
 	speed_change_mph_s = lerpf(speed_change_mph_s, ((velocity - wind_ft).length() - f.speed_before) / delta / MPH, 1.0 - exp(-4.0 * delta))
+	_dive_boost(delta)
 	_place()
+
+
+## The wind boost (see the Boosts settings): how much airspeed the change in
+## the wind around him gave him since last frame. The air hitting him harder
+## from ahead - a gust front, or climbing out of calm air into a faster
+## wind - adds to it; the air dropping away behind takes from it.
+func _wind_boost(delta: float) -> void:
+	var fade := exp(-delta / maxf(wind_boost_fade_seconds, 0.05))
+	if on_ground or _air_time < 0.6 or not _wind_before_ok or velocity.length() < 1.0:
+		wind_boost_mph *= fade
+	else:
+		# (The wind changing by "dw" changes his speed through the air by -dw;
+		# the part along his way through the air is what speeds him up.)
+		var gain := -(wind_ft - _wind_before).dot(velocity.normalized())
+		wind_boost_mph = maxf(wind_boost_mph * fade + gain / MPH, 0.0)
+	_wind_before = wind_ft
+	_wind_before_ok = not on_ground
+
+
+## The dive boost (see the Boosts settings): airspeed gained this frame
+## while descending adds to it; airspeed lost while climbing spends it.
+func _dive_boost(delta: float) -> void:
+	var fade := exp(-delta / maxf(dive_boost_fade_seconds, 0.05))
+	var air := velocity - wind_ft
+	var change := air.length() - _air_speed_start
+	var slope := sin(deg_to_rad(dive_boost_from_deg))
+	var way := air.normalized().y if air.length() > 1.0 else 0.0
+	var add := 0.0
+	if not on_ground:
+		if way < -slope and change > 0.0:
+			add = change
+		elif way > slope and change < 0.0:
+			add = change
+	dive_boost_mph = clampf(dive_boost_mph * fade + add / MPH, 0.0, air.length() / MPH)
 
 
 ## Step 1: his body's directions in the world, his angles and speeds.
