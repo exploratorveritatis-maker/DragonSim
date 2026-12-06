@@ -228,6 +228,10 @@ var sun: DirectionalLight3D = null
 ## from the plateau's middle (the land's middle) - so a wandering wind swings
 ## them slowly instead of jerking them sideways.
 @export_range(5.0, 1200.0, 5.0) var roll_turn_seconds: float = 240.0
+## They also take time to form and to die away: their strength follows the
+## wind's over about this long (seconds), so a wind wavering round Roll From
+## Mph doesn't switch them on and off.
+@export_range(1.0, 1200.0, 5.0) var roll_form_seconds: float = 90.0
 ## DUST DEVILS: spinning columns of rising air over hot, flat ground (the
 ## plateau top here), drifting with the wind. Each lives a few minutes,
 ## then dies away; another starts somewhere else. Fly into one and it
@@ -362,8 +366,18 @@ func _process(delta: float) -> void:
 var roll_angle := NAN
 
 
+## How strong the rolls are now (0..1): follows the wind's strength slowly
+## (see Roll Form Seconds).
+var roll_power := NAN
+
+
 func _turn_rolls(delta: float) -> void:
 	var full := _main_full()
+	var want := _roll_strength_for(full)
+	if is_nan(roll_power):
+		roll_power = want
+	else:
+		roll_power = lerpf(roll_power, want, 1.0 - exp(-minf(delta, 0.05) / roll_form_seconds))
 	var flat := Vector2(full.x, full.z)
 	if flat.length() < 0.01:
 		return
@@ -1053,8 +1067,18 @@ func roll_ground_limit() -> float:
 	return float(pl.rim_ft) + 300.0 if not pl.is_empty() else INF
 
 
-## How strong the rolls are in this wind (0..1).
+## How strong the rolls are now (0..1; see Roll Form Seconds). (Tiny
+## leftovers count as none.)
 func _roll_strength(full: Vector3) -> float:
+	if not rolls or roll_lift_fps <= 0.0:
+		return 0.0
+	if is_nan(roll_power):
+		roll_power = _roll_strength_for(full)
+	return roll_power if roll_power > 0.02 else 0.0
+
+
+## How strong the rolls would become in this wind, given time (0..1).
+func _roll_strength_for(full: Vector3) -> float:
 	if not rolls or roll_lift_fps <= 0.0:
 		return 0.0
 	var mph := Vector2(full.x, full.z).length() / MPH
@@ -1155,7 +1179,7 @@ func _active_devils() -> Array:
 
 ## How the dust devils move the air at this point (feet per second): rising
 ## fast in the middle, spinning round it.
-func _devils_at(pos_ft: Vector3, ground: float, full: Vector3) -> Vector3:
+func _devils_at(pos_ft: Vector3, _ground: float, _full: Vector3) -> Vector3:
 	var out := Vector3.ZERO
 	var reach := devil_width_ft * 3.0
 	for d in _active_devils():

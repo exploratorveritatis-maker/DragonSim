@@ -26,6 +26,7 @@ func _ready() -> void:
 	ar = game.air_rivers
 	wf.wind_mph = 15.0
 	wf.roll_angle = NAN
+	wf.roll_power = NAN
 	await _wait(0.5)
 	var lanes: Dictionary = wf.roll_lanes()
 	var anchor: Vector2 = lanes.anchor
@@ -63,6 +64,17 @@ func _ready() -> void:
 		lines.append("%2.0f s: wind toward %.1f deg, rolls lie along %.1f deg; lane middle %+.0f ft across from where it started (rise %.1f ft/s); drawn lanes: %d" % [t, rad_to_deg(atan2(wf.wind_direction().z, wf.wind_direction().x)), rad_to_deg(L.angle), (lane_world - anchor).dot(L.across) - first_y, best, ar._lane_nodes.size()])
 		await _wait(4.8)
 		t += 5.0
+	# --- Part 2: the trial's usual 10 mph wind (rising and falling between
+	# about 7 and 13 mph): do the lanes come and go?
+	wf.wind_mph = 10.0
+	lines.append("Part 2: 10 mph wind, wandering, every 10 s for 3 minutes:")
+	var tt := 0.0
+	while tt <= 180.0:
+		var full: Vector3 = wf._main_full()
+		var mat: ShaderMaterial = ar._lane_mat
+		lines.append("  %3.0f s: wind %.1f mph; rolls would be %.2f, are %.2f; drawn lanes %d, shown at %.2f" % [tt, Vector2(full.x, full.z).length() / MPH, wf._roll_strength_for(full), wf._roll_strength(full), ar._lane_nodes.size(), mat.get_shader_parameter("dim") if mat != null else 0.0])
+		await _wait(10.0)
+		tt += 10.0
 	var file := FileAccess.open("res://tests/lanes_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()

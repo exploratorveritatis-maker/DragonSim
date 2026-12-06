@@ -149,6 +149,7 @@ var _old_lane_nodes: Array = []
 var _lane_queue: Array = []
 var _lanes_key := Vector3.INF
 var _lanes_center := Vector2(INF, INF)
+var _inside_lane_k := 0.0
 var _lanes_angle := 0.0   # the rolls' angle when the lane tunnels were built
 var _devil_nodes := {}
 var _materials: Array = []
@@ -317,6 +318,8 @@ func _make_materials() -> void:
 	core_mat.set_shader_parameter("tint", colour.lerp(Color.WHITE, 0.35))
 	_materials = [mat, core_mat]
 	_lane_mat = mat.duplicate()
+	# (The lanes' material is dimmed separately: by the rolls' strength, and
+	# while you're inside a lane.)
 	_lane_mat.set_shader_parameter("tint", lane_colour)
 	_lane_mat.set_shader_parameter("band_ft", band_spacing_ft * 3.0)
 	_devil_mat = mat.duplicate()
@@ -325,7 +328,6 @@ func _make_materials() -> void:
 	_devil_mat.set_shader_parameter("swirl", 1.6)
 	_devil_mat.set_shader_parameter("near_from", 20.0 * FT)
 	_devil_mat.set_shader_parameter("near_to", 120.0 * FT)
-	_materials.append(_lane_mat)
 
 
 ## The tunnel (and core tube) for one river; the ones for jets that follow
@@ -464,6 +466,7 @@ func _update_lanes(eye: Vector3) -> void:
 		_old_lane_nodes.clear()
 		_lanes_key = Vector3.INF
 		return
+	_make_materials()
 	# Between rebuilds, the tunnels are turned smoothly round the lanes'
 	# anchor to follow the rolls as they slowly swing with the wind.
 	var anchor: Vector2 = lanes.anchor
@@ -473,7 +476,10 @@ func _update_lanes(eye: Vector3) -> void:
 	var swing := Transform3D(Basis(), pivot) * spin * Transform3D(Basis(), -pivot)
 	for n in _lane_nodes:
 		n.transform = swing
-	var key := Vector3(0.0, snappedf(lanes.strength, 0.1), 0.0)
+	# (How strong they are is shown by fading them - see below - not by
+	# rebuilding them.)
+	_lane_mat.set_shader_parameter("dim", float(lanes.strength) * lerpf(1.0, inside_glow, _inside_lane(eye, lanes)))
+	var key := Vector3.ZERO
 	var moved := Vector2(eye.x, eye.z).distance_to(_lanes_center) > lane_reach_ft * 0.3
 	if key == _lanes_key and not moved and absf(turned) < deg_to_rad(4.0):
 		return
@@ -492,6 +498,24 @@ func _update_lanes(eye: Vector3) -> void:
 	for k in lanes_each_side * 2 + 1:
 		var n := nearest + int((k + 1) / 2.0) * (1 if k % 2 == 1 else -1)
 		_lane_queue.append({"lanes": lanes, "y": float(lanes.first) + n * gap, "along": here.dot(way)})
+
+
+## How far inside a lift lane's tunnel a point is (0 = outside, 1 = in it):
+## inside, every wall is seen side-on and they'd all glow, so the lanes dim
+## to Inside Glow, smoothly as you enter and leave.
+func _inside_lane(eye: Vector3, lanes: Dictionary) -> float:
+	var gap: float = lanes.spacing
+	var depth: float = lanes.depth
+	var rel := Vector2(eye.x, eye.z) - (lanes.anchor as Vector2)
+	var y := rel.dot(lanes.across) - float(lanes.first)
+	var off := y - roundf(y / gap) * gap
+	var ground: float = wind_field._ground_near(eye.x, eye.z)
+	var up := (eye.y - ground - depth * 0.5) / (depth * 0.3)
+	var across := off / (gap * 0.12)
+	var d := sqrt(across * across + up * up)
+	var target := 1.0 - smoothstep(0.85, 1.15, d)
+	_inside_lane_k = move_toward(_inside_lane_k, target, 0.05)
+	return _inside_lane_k
 
 
 ## One lift lane's tunnel (see _update_lanes).
@@ -517,7 +541,7 @@ func _lane_tube(job: Dictionary) -> MeshInstance3D:
 		var ground: float = wind_field._ground_near(p.x, p.y)
 		var wet: bool = wind_field._over_water(p.x, p.y) or ground > wind_field.roll_ground_limit()
 		var ends := 1.0 - smoothstep(0.6, 1.0, absf(a) / lane_reach_ft)
-		rings.append({"mid": Vector3(p.x, ground + depth * 0.5, p.y), "side": Vector3(across.x, 0.0, across.y), "up": Vector3.UP, "hw": gap * 0.12, "hh": depth * 0.3, "along": along, "mph": 5.0, "alpha": 0.0 if wet else float(lanes.strength) * ends})
+		rings.append({"mid": Vector3(p.x, ground + depth * 0.5, p.y), "side": Vector3(across.x, 0.0, across.y), "up": Vector3.UP, "hw": gap * 0.12, "hh": depth * 0.3, "along": along, "mph": 5.0, "alpha": 0.0 if wet else ends})
 	return _tube_from(rings, _lane_mat, false, 16)
 
 
