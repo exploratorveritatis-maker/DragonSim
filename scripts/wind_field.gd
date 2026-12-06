@@ -173,6 +173,77 @@ var sun: DirectionalLight3D = null
 ## (1 = as given; 0.5 = half).
 @export_range(0.0, 3.0, 0.05) var river_strength: float = 1.0
 
+@export_group("Jets that follow the wind")
+## Some rivers of air only form when the wind blows a certain way, and move
+## when it shifts - they're rebuilt (tunnels and all) whenever the wind turns
+## or changes strength enough (Rebuild Deg, Rebuild Share).
+##   - CORNER JETS: wind meeting the plateau's cliffs squeezes round its two
+##     sides (square to the wind), running faster along the foot of the
+##     cliffs there - like water speeding round the end of a jetty.
+##   - BARRIER JET: wind blowing toward the northern range that can't climb
+##     over it turns and runs along the range's foot instead, with the range
+##     on its right.
+## How much faster the corner jets' cores run than the wind, at the sides
+## (0.5 = half as fast again on top of the wind).
+@export_range(0.0, 2.0, 0.05) var corner_jet: float = 0.6
+## How far out from the cliff top the corner jets' cores are (feet).
+@export_range(50.0, 3000.0, 10.0) var corner_jet_out_ft: float = 400.0
+## How fast the barrier jet's core runs, as a share of the wind blowing
+## toward the range.
+@export_range(0.0, 3.0, 0.05) var barrier_jet: float = 1.2
+## The barrier jet only forms once the wind toward the range is at least
+## this strong (mph).
+@export_range(0.0, 30.0, 0.5) var barrier_jet_from_mph: float = 4.0
+## The wind has to turn this far (degrees) ...
+@export_range(1.0, 45.0, 1.0) var rebuild_deg: float = 6.0
+## ... or change strength by this share, before the jets are moved to match.
+@export_range(0.05, 1.0, 0.05) var rebuild_share: float = 0.2
+
+@export_group("Rolls and dust devils")
+## ROLLS: in a steady wind over sun-warmed land, the lowest few thousand
+## feet of air often turns into long rolling tubes lying along the wind,
+## side by side, turning opposite ways - rising where two meet going up,
+## sinking where two meet going down. The rising lanes run for miles: fly
+## along one and it lifts you all the way. Thermals line up along the rising
+## lanes too ("thermal streets"), so circling isn't needed - just follow the
+## row.
+@export var rolls := true
+## Rolls form once the wind is at least this strong (mph) ...
+@export_range(0.0, 40.0, 0.5) var roll_from_mph: float = 8.0
+## ... and are at full strength this much stronger again (mph).
+@export_range(1.0, 40.0, 0.5) var roll_full_more_mph: float = 6.0
+## How fast the air rises in a rising lane's middle, at full strength (feet
+## per second); it sinks as fast in the sinking lanes.
+@export_range(0.0, 30.0, 0.5) var roll_lift_fps: float = 4.0
+## How far from one rising lane to the next (feet).
+@export_range(1000.0, 20000.0, 100.0) var roll_spacing_ft: float = 5000.0
+## How deep the rolls are: they turn between the ground and this height
+## above it (feet).
+@export_range(500.0, 10000.0, 100.0) var roll_depth_ft: float = 2200.0
+## How strongly the thermals line up along the rising lanes (0 = not at all;
+## 1 = much stronger in the rising lanes, weak in the sinking ones).
+@export_range(0.0, 1.0, 0.05) var thermal_streets: float = 0.8
+## DUST DEVILS: spinning columns of rising air over hot, flat ground (the
+## plateau top here), drifting with the wind. Each lives a few minutes,
+## then dies away; another starts somewhere else. Fly into one and it
+## carries you up in a spiral.
+@export var dust_devils := true
+## How far apart the places they can start are (feet; about one in Devil
+## Share of them has one going at any time).
+@export_range(500.0, 20000.0, 100.0) var devil_spacing_ft: float = 3500.0
+## What share of the time each place has a devil going (0..1).
+@export_range(0.0, 1.0, 0.05) var devil_share: float = 0.35
+## How long one lasts (seconds).
+@export_range(10.0, 1200.0, 5.0) var devil_life_seconds: float = 150.0
+## How fast the air rises in its middle (feet per second).
+@export_range(0.0, 80.0, 0.5) var devil_lift_fps: float = 22.0
+## How fast it spins at its edge (feet per second).
+@export_range(0.0, 150.0, 1.0) var devil_spin_fps: float = 40.0
+## How wide its spinning core is (feet, across).
+@export_range(10.0, 600.0, 5.0) var devil_width_ft: float = 90.0
+## How tall it reaches (feet above the ground).
+@export_range(100.0, 8000.0, 50.0) var devil_height_ft: float = 1800.0
+
 @export_group("Around spires")
 ## Air meeting a rock spire parts round it, like a river round a bridge
 ## pillar:
@@ -485,6 +556,14 @@ func _shape(pos_ft: Vector3, ground: float, full: Vector3, main: Vector3) -> Vec
 	var water := _water_at(pos_ft, ground, full)
 	if mountain_waves:
 		up += _waves_at(pos_ft, full)
+	if rolls:
+		var roll := _rolls_at(pos_ft, ground, full)
+		flat += Vector3(roll.x, 0.0, roll.z)
+		up += roll.y
+	if dust_devils:
+		var devil := _devils_at(pos_ft, ground, full)
+		flat += Vector3(devil.x, 0.0, devil.z)
+		up += devil.y
 	flat += Vector3(water.x, 0.0, water.z)
 	up += water.y
 	rough += water.w
@@ -527,6 +606,9 @@ func _thermals_at(pos_ft: Vector3, full: Vector3) -> float:
 			if t >= life:
 				continue
 			var power := pow(sin(PI * t / life), 0.7) * lerpf(0.6, 1.2, _hash(i, j, 5)) * good
+			# (Along the rolls' rising lanes they're stronger, in the sinking
+			# lanes weaker: thermal streets.)
+			power *= _street_factor(Vector2(spot[0], spot[1]), full)
 			var above: float = pos_ft.y - spot[2]
 			var top := thermal_top_ft * lerpf(0.7, 1.3, _hash(i, j, 6))
 			if above <= 0.0 or above >= top:
@@ -763,7 +845,7 @@ func river_info(pos_ft: Vector3) -> Array:
 	var none := [Vector3.ZERO, -1, 0.0, 0.0, 0.0, 0.0]
 	if not enabled or not air_rivers or river_strength <= 0.0:
 		return none
-	var rivers: Array = _land_features().get("rivers", [])
+	var rivers: Array = all_rivers()
 	var best := none
 	var p := Vector2(pos_ft.x, pos_ft.z)
 	for ri in rivers.size():
@@ -805,6 +887,259 @@ func river_info(pos_ft: Vector3) -> Array:
 
 
 var _river_boxes := {}
+var _dyn_rivers: Array = []
+var _dyn_key := Vector2(INF, INF)   # the wind's angle (radians) and speed when they were built
+## Goes up by one each time the wind-following jets are rebuilt (so the
+## pictures know to rebuild their tunnels).
+var rivers_version := 0
+
+
+## Every air river: the land's own, then the jets that follow the wind (see
+## the Jets that follow the wind settings), rebuilt when the wind has
+## shifted enough.
+func all_rivers() -> Array:
+	var land: Array = _land_features().get("rivers", [])
+	var full := _main_full()
+	var flat := Vector2(full.x, full.z)
+	var key := Vector2(atan2(flat.y, flat.x), flat.length())
+	var turned := absf(angle_difference(key.x, _dyn_key.x)) > deg_to_rad(rebuild_deg)
+	var changed := absf(key.y - _dyn_key.y) > maxf(_dyn_key.y * rebuild_share, 1.0 * MPH)
+	if is_inf(_dyn_key.x) or turned or changed:
+		_dyn_key = key
+		_dyn_rivers = _wind_jets(flat)
+		_river_boxes.clear()
+		rivers_version += 1
+	if _dyn_rivers.is_empty():
+		return land
+	return land + _dyn_rivers
+
+
+## Builds the jets that follow the wind (blowing this way and fast, feet per
+## second, flat) - see the Jets that follow the wind settings. Each is an air
+## river like the land's, marked "follows_wind".
+func _wind_jets(flat: Vector2) -> Array:
+	var out: Array = []
+	var feats := _land_features()
+	var mph := flat.length() / MPH
+	if mph < 1.0 or not enabled:
+		return out
+	var w := flat.normalized()
+	# --- Corner jets round the plateau's two sides.
+	var pl: Dictionary = feats.get("plateau", {})
+	if not pl.is_empty() and corner_jet > 0.0:
+		var c: Vector2 = pl.center
+		var R: float = float(pl.radius_ft) + corner_jet_out_ft
+		var rim: float = pl.rim_ft
+		var base: float = pl.base_ft
+		var tall := rim - base
+		for side: float in [-1.0, 1.0]:
+			var pts := PackedVector2Array()
+			var core := PackedFloat32Array()
+			var hw := PackedFloat32Array()
+			var hh := PackedFloat32Array()
+			var speed := PackedFloat32Array()
+			# From 60 degrees before the side to 60 after, in the way the wind
+			# goes past.
+			for k in 13:
+				var t := -1.0 + k / 6.0
+				var ang := atan2(w.y, w.x) + side * (PI * 0.5 + t * PI / 3.0) * -1.0
+				var dir := Vector2.from_angle(ang)
+				pts.append(c + dir * R)
+				core.append(base + tall * 0.5)
+				hw.append(corner_jet_out_ft * 0.8)
+				hh.append(tall * 0.4)
+				# Fastest square to the wind, easing off either way.
+				speed.append(corner_jet * mph * pow(cos(t * PI * 0.5), 2.0))
+			# (Make sure it runs the way the wind does.)
+			if (pts[pts.size() - 1] - pts[0]).dot(w) < 0.0:
+				pts.reverse()
+				speed.reverse()
+			out.append({"pts": pts, "core_ft": core, "half_width_ft": hw, "half_height_ft": hh, "speed_mph": speed, "follows_wind": true})
+	# --- The barrier jet along the northern range.
+	for r in feats.get("waves", []):
+		var across: Vector2 = r.across
+		var toward_mph := flat.dot(across) / MPH
+		var toward_range := across
+		if toward_mph < 0.0:
+			toward_mph = -toward_mph
+			toward_range = -across
+		if toward_mph < barrier_jet_from_mph or barrier_jet <= 0.0:
+			continue
+		# It runs with the range on its right.
+		var way := Vector2(toward_range.y, -toward_range.x)
+		var mid: Vector2 = r.center - toward_range * (float(r.width_ft) * 0.5 + 1800.0)
+		var half: float = r.half_length_ft
+		var base: float = r.base_ft
+		var pts := PackedVector2Array()
+		var core := PackedFloat32Array()
+		var hw := PackedFloat32Array()
+		var hh := PackedFloat32Array()
+		var speed := PackedFloat32Array()
+		for k in 11:
+			var t := -1.0 + k / 5.0
+			pts.append(mid + way * t * half)
+			core.append(base + 600.0)
+			hw.append(1200.0)
+			hh.append(500.0)
+			speed.append(barrier_jet * toward_mph * (1.0 - pow(absf(t), 3.0)))
+		out.append({"pts": pts, "core_ft": core, "half_width_ft": hw, "half_height_ft": hh, "speed_mph": speed, "follows_wind": true})
+	return out
+
+
+## How the rolls move the air at this point (feet per second; see the Rolls
+## and dust devils settings): up in the rising lanes, down in the sinking
+## ones, and across toward the rising lanes near the ground (away from them
+## up high), as the rolls turn.
+func _rolls_at(pos_ft: Vector3, ground: float, full: Vector3) -> Vector3:
+	var k := _roll_strength(full)
+	if k <= 0.0:
+		return Vector3.ZERO
+	var h := pos_ft.y - ground
+	if h <= 0.0 or h >= roll_depth_ft or ground > roll_ground_limit() or _over_water(pos_ft.x, pos_ft.z):
+		return Vector3.ZERO
+	var w := Vector2(full.x, full.z).normalized()
+	var across := Vector2(-w.y, w.x)
+	var y := Vector2(pos_ft.x, pos_ft.z).dot(across)
+	var ky := TAU * y / roll_spacing_ft
+	var mz := PI * h / roll_depth_ft
+	var A := roll_lift_fps * k
+	var rise := A * sin(ky) * sin(mz)
+	var side := A * (roll_spacing_ft / (2.0 * roll_depth_ft)) * cos(ky) * cos(mz) * 0.5
+	return Vector3(across.x * side, rise, across.y * side)
+
+
+## Rolls lie over the lowlands and the plateau, not over the mountains: no
+## rolls where the ground is higher than this (feet; a little over the
+## plateau's rim, or no limit without a plateau).
+func roll_ground_limit() -> float:
+	var pl: Dictionary = _land_features().get("plateau", {})
+	return float(pl.rim_ft) + 300.0 if not pl.is_empty() else INF
+
+
+## How strong the rolls are in this wind (0..1).
+func _roll_strength(full: Vector3) -> float:
+	if not rolls or roll_lift_fps <= 0.0:
+		return 0.0
+	var mph := Vector2(full.x, full.z).length() / MPH
+	return clampf((mph - roll_from_mph) / roll_full_more_mph, 0.0, 1.0)
+
+
+## Where the rolls' rising lanes are, for drawing them: the way they run
+## (flat), the way across, how far apart, and how far across the first one's
+## middle is from the world's middle (feet). Empty when there are none.
+func roll_lanes() -> Dictionary:
+	var full := _main_full()
+	var k := _roll_strength(full)
+	if k <= 0.0 or not enabled:
+		return {}
+	var w := Vector2(full.x, full.z).normalized()
+	return {"way": w, "across": Vector2(-w.y, w.x), "spacing": roll_spacing_ft, "first": roll_spacing_ft * 0.25, "depth": roll_depth_ft, "strength": k}
+
+
+## Thermal streets: how much stronger (or weaker) a thermal at this spot is,
+## for where it sits among the rolls' lanes.
+func _street_factor(spot: Vector2, full: Vector3) -> float:
+	var k := _roll_strength(full) * thermal_streets
+	if k <= 0.0:
+		return 1.0
+	var w := Vector2(full.x, full.z).normalized()
+	var y := spot.dot(Vector2(-w.y, w.x))
+	return lerpf(1.0, 0.3 + 1.2 * maxf(sin(TAU * y / roll_spacing_ft), 0.0), k)
+
+
+## The dust devils going now near a point (within this distance, feet): each
+## {center (its foot, feet), id, spin (+1 or -1), power (0..1), ground_ft}.
+func dust_devils_near(pos_ft: Vector3, within_ft: float) -> Array:
+	var out: Array = []
+	if not dust_devils or not enabled:
+		return out
+	var sp := devil_spacing_ft
+	var reach := ceili(within_ft / sp) + 1
+	var cx := floori(pos_ft.x / sp)
+	var cz := floori(pos_ft.z / sp)
+	var full := _main_full()
+	var drift := Vector2(full.x, full.z) * 0.8
+	for dz in range(-reach, reach + 1):
+		for dx in range(-reach, reach + 1):
+			var d := _devil(cx + dx, cz + dz, drift)
+			if d.is_empty():
+				continue
+			if Vector2(pos_ft.x, pos_ft.z).distance_to(d.center) <= within_ft:
+				out.append(d)
+	return out
+
+
+## The dust devil from one starting place, if it has one going now: it
+## starts on hot flat ground (the plateau top), drifts with the wind, grows,
+## lives, and dies away.
+func _devil(i: int, j: int, drift: Vector2) -> Dictionary:
+	var period := devil_life_seconds / maxf(devil_share, 0.01)
+	var t := fposmod(time_s + _hash(i, j, 11) * period, period)
+	if t >= devil_life_seconds:
+		return {}
+	var start := Vector2((i + 0.15 + 0.7 * _hash(i, j, 12)) * devil_spacing_ft, (j + 0.15 + 0.7 * _hash(i, j, 13)) * devil_spacing_ft)
+	if not _hot_flat(start):
+		return {}
+	var at := start + drift * t
+	if not _hot_flat(at):
+		return {}
+	var power := pow(sin(PI * t / devil_life_seconds), 0.5)
+	return {"center": at, "id": i * 100003 + j, "spin": 1.0 if _hash(i, j, 14) < 0.5 else -1.0, "power": power, "ground_ft": _ground_near(at.x, at.y)}
+
+
+## Whether a spot is hot, flat ground where dust devils can form (the
+## plateau's top, away from its edges and cracks).
+func _hot_flat(p: Vector2) -> bool:
+	var pl: Dictionary = _land_features().get("plateau", {})
+	if pl.is_empty():
+		return false
+	if p.distance_to(pl.center) > float(pl.radius_ft) * 0.85:
+		return false
+	return _ground_near(p.x, p.y) > float(pl.rim_ft) - 60.0
+
+
+var _devils_now: Array = []
+var _devils_when := -INF
+
+
+## The dust devils going now within a few miles of the dragon (or of the
+## middle of the world), looked up a few times a second and kept.
+func _active_devils() -> Array:
+	if absf(time_s - _devils_when) < 0.25:
+		return _devils_now
+	_devils_when = time_s
+	var at := Vector3.ZERO
+	if focus != null and is_instance_valid(focus):
+		at = focus.global_position / 0.3048
+	_devils_now = dust_devils_near(at, 15000.0)
+	return _devils_now
+
+
+## How the dust devils move the air at this point (feet per second): rising
+## fast in the middle, spinning round it.
+func _devils_at(pos_ft: Vector3, ground: float, full: Vector3) -> Vector3:
+	var out := Vector3.ZERO
+	var reach := devil_width_ft * 3.0
+	for d in _active_devils():
+		if Vector2(pos_ft.x, pos_ft.z).distance_to(d.center) > reach:
+			continue
+		var h: float = pos_ft.y - float(d.ground_ft)
+		if h < 0.0 or h > devil_height_ft:
+			continue
+		var rc := devil_width_ft * 0.5 * (1.0 + h / devil_height_ft)
+		var rel := Vector2(pos_ft.x, pos_ft.z) - (d.center as Vector2)
+		var r := rel.length()
+		var p: float = d.power * (1.0 - smoothstep(devil_height_ft * 0.6, devil_height_ft, h))
+		var x := r / rc
+		out.y += devil_lift_fps * p * exp(-x * x)
+		if r > 0.01:
+			var spin: float = devil_spin_fps * p * 2.0 * x / (1.0 + x * x) * float(d.spin)
+			var t := Vector2(-rel.y, rel.x) / r * spin
+			out.x += t.x
+			out.z += t.y
+	return out
+
+
 
 
 ## The area a river covers (flat, feet), worked out once.

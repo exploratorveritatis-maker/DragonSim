@@ -80,8 +80,27 @@ const TRAIL_POINTS := 6   # points kept along each streak's trail (more = smooth
 ## How far apart the rings the tunnels are built from are (feet; smaller =
 ## smoother bends, more to draw).
 @export_range(10.0, 400.0, 5.0) var ring_spacing_ft: float = 40.0
+## The same, for the jets that follow the wind (rebuilt when it shifts, so
+## built coarser and quicker).
+@export_range(20.0, 1000.0, 10.0) var wind_ring_spacing_ft: float = 400.0
 ## How many sides each ring has.
 @export_range(6, 48, 1) var ring_sides: int = 28
+
+@export_group("Lift lanes and dust devils")
+## Show the rolls' rising lanes as long gold tunnels lying along the wind.
+@export var show_lift_lanes := true
+## Their colour (gold: rising air).
+@export var lane_colour: Color = Color(1.0, 0.78, 0.3)
+## How many lanes either side of you are drawn.
+@export_range(0, 6, 1) var lanes_each_side: int = 2
+## How far ahead and behind you along the wind they're drawn (feet).
+@export_range(2000.0, 40000.0, 500.0) var lane_reach_ft: float = 9000.0
+## Show the dust devils as spinning, rising columns.
+@export var show_dust_devils := true
+## Their colour (dusty).
+@export var devil_colour: Color = Color(1.0, 0.82, 0.55)
+## How far away they're shown (feet).
+@export_range(1000.0, 30000.0, 500.0) var devil_view_ft: float = 9000.0
 
 @export_group("Movement")
 ## How much faster than the river itself the streaks flow (1 = its true
@@ -119,6 +138,18 @@ var _rivers: Array = []
 var _lengths: Array = []   # per river: PackedFloat32Array of feet along at each point
 var _mesh := ImmediateMesh.new()
 var _tunnel_nodes: Array = []
+var _wind_tunnel_nodes: Array = []   # the tunnels of jets that follow the wind
+var _old_wind_nodes: Array = []      # ones being replaced
+var _queued: Array = []              # jets whose tunnels are still to build
+var _built_version := -1
+var _lane_mat: ShaderMaterial
+var _devil_mat: ShaderMaterial
+var _lane_nodes: Array = []
+var _old_lane_nodes: Array = []
+var _lane_queue: Array = []
+var _lanes_key := Vector3.INF
+var _lanes_center := Vector2(INF, INF)
+var _devil_nodes := {}
 var _materials: Array = []
 var _frame_no := 0
 var _inside := 0.0   # how far inside a river the camera is (0..1, smoothed)
@@ -143,12 +174,23 @@ func _process(delta: float) -> void:
 	if cam == null or wind_field == null:
 		return
 	delta = minf(delta, 0.05)
-	if _rivers.is_empty():
+	var eye0 := cam.global_position / FT
+	# The rolls' lift lanes and the dust devils (see their own notes).
+	if tunnels:
+		_update_lanes(eye0)
+		_update_devils(eye0)
+	if _rivers.is_empty() or wind_field.rivers_version != _built_version:
+		var first := _rivers.is_empty()
 		_read_rivers()
 		if _rivers.is_empty():
 			return
 		if tunnels:
-			_build_tunnels()
+			if first or _tunnel_nodes.is_empty():
+				_build_tunnels()
+			else:
+				_rebuild_wind_tunnels()
+	if not _queued.is_empty() or not _old_wind_nodes.is_empty():
+		_build_queued()
 	var on_now: bool = wind_field.enabled and wind_field.air_rivers and wind_field.river_strength > 0.0
 	for t in _tunnel_nodes:
 		t.visible = on_now
@@ -227,10 +269,11 @@ func _process(delta: float) -> void:
 	_draw(eye)
 
 
-## Reads the rivers from the wind's land features (once), and how far along
-## each point is.
+## Reads the rivers from the wind (the land's own and the jets that follow
+## the wind), and how far along each point is.
 func _read_rivers() -> void:
-	_rivers = wind_field._land_features().get("rivers", [])
+	_rivers = wind_field.all_rivers()
+	_built_version = wind_field.rivers_version
 	_lengths.clear()
 	for r in _rivers:
 		var pts: PackedVector2Array = r.pts
@@ -246,6 +289,16 @@ func _read_rivers() -> void:
 ## (for the sliding bands), and the river's speed and strength there (so
 ## the bands slide at its speed, and the tube fades in and out with it).
 func _build_tunnels() -> void:
+	_make_materials()
+	for ri in _rivers.size():
+		_add_river_tubes(ri)
+
+
+## The tunnel materials: the rivers' (mint), their cores', the rolls' lift
+## lanes' (gold) and the dust devils' (dusty).
+func _make_materials() -> void:
+	if not _materials.is_empty():
+		return
 	var mat := ShaderMaterial.new()
 	mat.shader = _tunnel_shader()
 	mat.set_shader_parameter("tint", colour)
@@ -257,50 +310,114 @@ func _build_tunnels() -> void:
 	mat.set_shader_parameter("speedup", flow_speedup)
 	mat.set_shader_parameter("near_from", near_fade_from_ft * FT)
 	mat.set_shader_parameter("near_to", near_fade_to_ft * FT)
-	var core_mat := mat.duplicate()
+	var core_mat: ShaderMaterial = mat.duplicate()
 	core_mat.set_shader_parameter("wall", wall_glow * core_glow * 2.0)
 	core_mat.set_shader_parameter("edge", edge_glow * core_glow)
 	core_mat.set_shader_parameter("tint", colour.lerp(Color.WHITE, 0.35))
 	_materials = [mat, core_mat]
+	_lane_mat = mat.duplicate()
+	_lane_mat.set_shader_parameter("tint", lane_colour)
+	_lane_mat.set_shader_parameter("band_ft", band_spacing_ft * 3.0)
+	_devil_mat = mat.duplicate()
+	_devil_mat.set_shader_parameter("tint", devil_colour)
+	_devil_mat.set_shader_parameter("band_ft", 60.0)
+	_devil_mat.set_shader_parameter("swirl", 1.6)
+	_devil_mat.set_shader_parameter("near_from", 20.0 * FT)
+	_devil_mat.set_shader_parameter("near_to", 120.0 * FT)
+	_materials.append(_lane_mat)
+
+
+## The tunnel (and core tube) for one river; the ones for jets that follow
+## the wind are remembered, to be rebuilt when the wind shifts.
+func _add_river_tubes(ri: int) -> void:
+	var made: Array = [_tube(ri, 1.0, _materials[0])]
+	if core_tube:
+		made.append(_tube(ri, core_size, _materials[1]))
+	_tunnel_nodes.append_array(made)
+	if _rivers[ri].get("follows_wind", false):
+		_wind_tunnel_nodes.append_array(made)
+
+
+## The wind has shifted: the jets that follow it have moved, so their
+## tunnels are built again - one a frame (see _build_queued), with the old
+## ones kept until the new ones are all up, so nothing stutters or blinks.
+func _rebuild_wind_tunnels() -> void:
+	_old_wind_nodes.append_array(_wind_tunnel_nodes)
+	_wind_tunnel_nodes.clear()
+	_queued.clear()
 	for ri in _rivers.size():
-		_tunnel_nodes.append(_tube(ri, 1.0, mat))
-		if core_tube:
-			_tunnel_nodes.append(_tube(ri, core_size, core_mat))
+		if _rivers[ri].get("follows_wind", false):
+			_queued.append(ri)
+
+
+## Builds the next queued jet's tunnel; once they're all built, removes the
+## old ones.
+func _build_queued() -> void:
+	if not _queued.is_empty():
+		_add_river_tubes(_queued.pop_front())
+		return
+	for n in _old_wind_nodes:
+		_tunnel_nodes.erase(n)
+		n.queue_free()
+	_old_wind_nodes.clear()
 
 
 ## One tube along a river, this share of its size.
 func _tube(ri: int, size: float, mat: Material) -> MeshInstance3D:
 	var total: float = _lengths[ri][_lengths[ri].size() - 1]
-	var rings := maxi(int(total / ring_spacing_ft), 1) + 1
-	var sides := ring_sides
+	# (Jets that follow the wind are rebuilt whenever it shifts, mid-flight:
+	# they're smooth and far from the spires, so they're built from fewer
+	# rings, quickly, to avoid a stutter.)
+	var moving: bool = _rivers[ri].get("follows_wind", false)
+	var spacing := wind_ring_spacing_ft if moving else ring_spacing_ft
+	var count_rings := maxi(int(total / spacing), 1) + 1
 	var top_mph := 0.1
 	for m in _rivers[ri].speed_mph:
 		top_mph = maxf(top_mph, m)
-	var spires: Array = wind_field._land_features().get("spires", [])
+	var rings: Array = []
+	for k in count_rings:
+		var s := minf(k * spacing, total)
+		var f := _frame(ri, s)
+		var way: Vector2 = f.way
+		var mph: float = f.mph
+		rings.append({"mid": Vector3(f.p.x, f.core, f.p.y), "side": Vector3(-way.y, 0.0, way.x), "up": Vector3.UP, "hw": float(f.hw) * size, "hh": float(f.hh) * size, "along": s, "mph": mph, "alpha": clampf(mph / top_mph, 0.0, 1.0)})
+	var mi := _tube_from(rings, mat, not moving, 16 if moving else ring_sides)
+	add_child(mi)
+	return mi
+
+
+## Builds a tube mesh from rings (each: "mid", "side", "up" - its middle and
+## the two ways across it, feet - its half sizes "hw" and "hh", how far
+## along it is "along" (feet, for the sliding bands), its speed "mph" (how
+## fast the bands slide) and "alpha" (how strong it shows there)). With
+## clear_spires, its walls wrap round any spire.
+func _tube_from(rings: Array, mat: Material, clear_spires: bool, sides: int = -1) -> MeshInstance3D:
+	if sides < 3:
+		sides = ring_sides
+	var spires: Array = wind_field._land_features().get("spires", []) if clear_spires else []
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var colours := PackedColorArray()
 	var index := PackedInt32Array()
-	for k in rings:
-		var s := minf(k * ring_spacing_ft, total)
-		var f := _frame(ri, s)
-		var way: Vector2 = f.way
-		var side := Vector3(-way.y, 0.0, way.x)
-		var hw: float = f.hw * size
-		var hh: float = f.hh * size
-		var mid := Vector3(f.p.x, f.core, f.p.y)
-		var mph: float = f.mph
+	for rg in rings:
+		var mid: Vector3 = rg.mid
+		var side: Vector3 = rg.side
+		var up: Vector3 = rg.up
+		var hw: float = maxf(rg.hw, 0.1)
+		var hh: float = maxf(rg.hh, 0.1)
 		for j in sides + 1:
 			var a := TAU * j / sides
-			var p := _clear_spires(mid + side * cos(a) * hw + Vector3.UP * sin(a) * hh, spires)
+			var p := mid + side * cos(a) * hw + up * sin(a) * hh
+			if not spires.is_empty():
+				p = _clear_spires(p, spires)
 			verts.append(p * FT)
-			normals.append((side * cos(a) / hw + Vector3.UP * sin(a) / hh).normalized())
-			uvs.append(Vector2(float(j) / sides, s))
+			normals.append((side * cos(a) / hw + up * sin(a) / hh).normalized())
+			uvs.append(Vector2(float(j) / sides, rg.along))
 			# (r = its speed, for how fast the bands slide; a = how strong it
-			# is here, easing in and out with the river.)
-			colours.append(Color(mph / 40.0, 0.0, 0.0, clampf(mph / top_mph, 0.0, 1.0)))
-	for k in rings - 1:
+			# shows here.)
+			colours.append(Color(float(rg.mph) / 40.0, 0.0, 0.0, rg.alpha))
+	for k in rings.size() - 1:
 		for j in sides:
 			var a := k * (sides + 1) + j
 			var b := a + sides + 1
@@ -318,8 +435,113 @@ func _tube(ri: int, size: float, mat: Material) -> MeshInstance3D:
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
 	return mi
+
+
+## The rolls' rising lanes near you, as long gold tunnels lying along the
+## wind (fly along one and it lifts you). Rebuilt when the wind turns, the
+## rolls change strength, or you've flown a good way from where they were
+## last built.
+func _update_lanes(eye: Vector3) -> void:
+	# (Lanes still to build are built one a frame; the old ones stay until
+	# the new ones are all up.)
+	if not _lane_queue.is_empty():
+		var job: Dictionary = _lane_queue.pop_front()
+		var mi := _lane_tube(job)
+		add_child(mi)
+		_lane_nodes.append(mi)
+		if _lane_queue.is_empty():
+			for n in _old_lane_nodes:
+				n.queue_free()
+			_old_lane_nodes.clear()
+		return
+	var lanes: Dictionary = wind_field.roll_lanes()
+	if lanes.is_empty() or not show_lift_lanes:
+		for n in _lane_nodes + _old_lane_nodes:
+			n.queue_free()
+		_lane_nodes.clear()
+		_old_lane_nodes.clear()
+		_lanes_key = Vector3.INF
+		return
+	var way: Vector2 = lanes.way
+	var key := Vector3(snappedf(atan2(way.y, way.x), deg_to_rad(3.0)), snappedf(lanes.strength, 0.1), 0.0)
+	var moved := Vector2(eye.x, eye.z).distance_to(_lanes_center) > lane_reach_ft * 0.3
+	if key == _lanes_key and not moved:
+		return
+	_make_materials()
+	_lanes_key = key
+	_lanes_center = Vector2(eye.x, eye.z)
+	_old_lane_nodes.append_array(_lane_nodes)
+	_lane_nodes.clear()
+	var gap: float = lanes.spacing
+	var here := Vector2(eye.x, eye.z)
+	var y_eye := here.dot(lanes.across)
+	var nearest := roundi((y_eye - float(lanes.first)) / gap)
+	# Nearest lanes first.
+	for k in lanes_each_side * 2 + 1:
+		var n := nearest + int((k + 1) / 2.0) * (1 if k % 2 == 1 else -1)
+		_lane_queue.append({"lanes": lanes, "y": float(lanes.first) + n * gap, "along": here.dot(way)})
+
+
+## One lift lane's tunnel (see _update_lanes).
+func _lane_tube(job: Dictionary) -> MeshInstance3D:
+	var lanes: Dictionary = job.lanes
+	var way: Vector2 = lanes.way
+	var across: Vector2 = lanes.across
+	var gap: float = lanes.spacing
+	var depth: float = lanes.depth
+	var y: float = job.y
+	var a_eye: float = job.along
+	var rings: Array = []
+	var steps := int(lane_reach_ft * 2.0 / 250.0)
+	for k in steps + 1:
+		var a := -lane_reach_ft + k * 250.0
+		var p := across * y + way * (a_eye + a)
+		var ground: float = wind_field._ground_near(p.x, p.y)
+		var wet: bool = wind_field._over_water(p.x, p.y) or ground > wind_field.roll_ground_limit()
+		var ends := 1.0 - smoothstep(0.6, 1.0, absf(a) / lane_reach_ft)
+		rings.append({"mid": Vector3(p.x, ground + depth * 0.5, p.y), "side": Vector3(across.x, 0.0, across.y), "up": Vector3.UP, "hw": gap * 0.12, "hh": depth * 0.3, "along": a_eye + a, "mph": 5.0, "alpha": 0.0 if wet else float(lanes.strength) * ends})
+	return _tube_from(rings, _lane_mat, false, 16)
+
+
+## The dust devils near you, as spinning, rising columns of dusty light -
+## each built when it appears, moved as it drifts, faded with its strength,
+## and removed when it dies away.
+func _update_devils(eye: Vector3) -> void:
+	var near: Array = wind_field.dust_devils_near(eye, devil_view_ft) if show_dust_devils else []
+	var seen := {}
+	for d in near:
+		var id: int = d.id
+		seen[id] = true
+		var node: MeshInstance3D = _devil_nodes.get(id)
+		if node == null:
+			_make_materials()
+			node = _devil_tube()
+			node.material_override = _devil_mat.duplicate()
+			add_child(node)
+			_devil_nodes[id] = node
+		var c: Vector2 = d.center
+		node.position = Vector3(c.x, d.ground_ft, c.y) * FT
+		(node.material_override as ShaderMaterial).set_shader_parameter("dim", float(d.power))
+	for id in _devil_nodes.keys():
+		if not seen.has(id):
+			_devil_nodes[id].queue_free()
+			_devil_nodes.erase(id)
+
+
+## One dust devil's column (around its own foot), as tall and wide as the
+## wind's dust devils, widening as it rises, fading out at the top.
+func _devil_tube() -> MeshInstance3D:
+	var H: float = wind_field.devil_height_ft
+	var w: float = wind_field.devil_width_ft
+	var rings: Array = []
+	var h := 0.0
+	while h <= H:
+		var r := w * 0.5 * (1.0 + h / H)
+		var a := smoothstep(0.0, 60.0, h) * (1.0 - smoothstep(H * 0.55, H, h))
+		rings.append({"mid": Vector3(0.0, h, 0.0), "side": Vector3.RIGHT, "up": Vector3.FORWARD, "hw": r, "hh": r, "along": h, "mph": wind_field.devil_lift_fps / MPH, "alpha": a})
+		h += 50.0
+	return _tube_from(rings, null, false, 16)
 
 
 ## Moves a point of a tunnel's wall (feet) out of the way of any spire it

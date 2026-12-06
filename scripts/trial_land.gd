@@ -462,6 +462,10 @@ func wind_features() -> Dictionary:
 		# middle, the way square to it, its width and length, its top and
 		# the land at its foot (feet).
 		"rivers": _air_rivers(),
+		# The plateau, for the wind that follows it (corner jets) and the
+		# hot flat ground on top (dust devils): middle, radius, rim and the
+		# lowland round it (feet).
+		"plateau": {"center": center / FT, "radius_ft": radius / FT, "rim_ft": rim / FT, "base_ft": rim / FT - rim_height_ft},
 		# The spires, for the air parting round them: middle, width (half,
 		# a little over the column's average for its jagged sides) and top.
 		"spires": _spires_ft(),
