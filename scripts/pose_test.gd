@@ -27,6 +27,7 @@ const AttitudeIndicatorScript := preload("res://scripts/attitude_indicator.gd")
 const WindFieldScript := preload("res://scripts/wind_field.gd")
 const WindStreaksScript := preload("res://scripts/wind_streaks.gd")
 const SpeedLinesScript := preload("res://scripts/speed_lines.gd")
+const CurrentLinesScript := preload("res://scripts/current_lines.gd")
 const AirSightScript := preload("res://scripts/air_sight.gd")
 const GustOrbsScript := preload("res://scripts/gust_orbs.gd")
 
@@ -35,6 +36,7 @@ var world_terrain      # the land (world_terrain.gd, using the Terrain3D add-on)
 var wind               # the moving air (wind_field.gd)
 var wind_streaks       # the lines that show rising and sinking air (wind_streaks.gd)
 var speed_lines        # the lines that streak past him at speed (speed_lines.gd)
+var current_lines      # the coloured lines along the best path through a current he is in (current_lines.gd)
 var air_sight          # the glows showing useful currents far around (air_sight.gd)
 var gust_orbs          # orbs of light tumbling at the fronts of gusts (gust_orbs.gd)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
@@ -120,6 +122,11 @@ func _ready() -> void:
 	speed_lines.name = "SpeedLines"
 	speed_lines.flight = flight
 	add_child(speed_lines)
+	current_lines = CurrentLinesScript.new()
+	current_lines.name = "CurrentLines"
+	current_lines.flight = flight
+	current_lines.wind_field = wind
+	add_child(current_lines)
 	target = _make_target()
 	cam = OrbitCamera.new()
 	add_child(cam)
