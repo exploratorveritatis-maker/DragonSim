@@ -12,12 +12,17 @@ extends Node3D
 ## plain wind (rising or sinking slower than Break Up Fps for a moment), the
 ## trail stops and fades away.
 ##
-## Colour along the trail shows what the air was doing at each point:
-##   RISING air:  green (gentle)  ->  yellow  ->  orange-red (strong)
-##   SINKING air: light blue (gentle)  ->  purple (strong)
-## (the speeds for each colour are the Colour settings below). The trail is
-## brightest at its head (the way the air is going) and fades toward its
-## tail. Further-off trails are drawn wider, so they stay visible far away.
+## COLOUR shows direction: where the air was rising the trail is Rising
+## Colour (gold), where it was sinking Sinking Colour (blue), fading through
+## white where it was level - so an arc that dips into a canyon and climbs
+## out shades from blue to gold along its length.
+## HOW MANY trails a current has shows its strength: the stronger the air
+## rises or sinks, the more often trails start in it (from a few in a gentle
+## current at Show From Fps to as many as can at Full Frequency Fps). A
+## building thermal fills with light; a dying one thins out.
+## The trail is brightest at its head (the way the air is going) and fades
+## toward its tail. Further-off trails are drawn wider, so they stay visible
+## far away.
 ##
 ## The ordinary wind isn't shown here (that's the arrow beside the attitude
 ## dial), and gusts are left out so the trails are clean.
@@ -30,7 +35,7 @@ const FT := 0.3048   # meters per foot
 
 @export_group("How many and where")
 ## How many trails at most.
-@export_range(0, 300, 1) var count: int = 45
+@export_range(0, 300, 1) var count: int = 60
 ## Trails start within this distance of the camera (feet), more often close
 ## than far.
 @export_range(100.0, 8000.0, 50.0) var far_spread_ft: float = 2500.0
@@ -39,7 +44,7 @@ const FT := 0.3048   # meters per foot
 @export_range(20.0, 1000.0, 5.0) var spread_ft: float = 150.0
 ## How many spots each frame are tried for a new trail (only spots in a
 ## current start one).
-@export_range(1, 100, 1) var tries_per_frame: int = 8
+@export_range(1, 100, 1) var tries_per_frame: int = 16
 
 @export_group("Movement")
 ## How much faster than the real air the trails travel (4 = four times as
@@ -74,13 +79,18 @@ const FT := 0.3048   # meters per foot
 ## How long a trail takes to fade away once it stops (seconds).
 @export_range(0.05, 5.0, 0.05) var fade_seconds: float = 0.8
 
-@export_group("Colour (feet per second up or down)")
-## At or below this speed: green (rising) or light blue (sinking).
-@export_range(0.0, 50.0, 0.5) var gentle_fps: float = 3.0
-## Rising this fast: yellow.
-@export_range(0.0, 50.0, 0.5) var medium_fps: float = 8.0
-## At or above this speed: orange-red (rising) or purple (sinking).
-@export_range(0.0, 100.0, 0.5) var strong_fps: float = 15.0
+@export_group("Colour and strength")
+## The colour where the air is rising.
+@export var rising_colour: Color = Color(1.0, 0.78, 0.3)
+## The colour where the air is sinking.
+@export var sinking_colour: Color = Color(0.35, 0.62, 1.0)
+## Air rising or sinking at least this fast (feet per second) starts trails
+## as often as it can; between Show From Fps and this, the chance rises from
+## Gentle Share to every time.
+@export_range(1.0, 100.0, 0.5) var full_frequency_fps: float = 14.0
+## How often a gentle current (at Show From Fps) gets a trail, compared with
+## a strong one (0.1 = a tenth as often).
+@export_range(0.0, 1.0, 0.01) var gentle_share: float = 0.1
 
 ## The wind (wind_field.gd). Set by the scene.
 var wind_field = null
@@ -168,6 +178,10 @@ func _process(delta: float) -> void:
 		var a: Vector4 = wind_field.steady_at(q)
 		if absf(a.y) < show_from_fps:
 			continue
+		# Stronger currents start trails more often (see Gentle Share).
+		var strength := clampf((absf(a.y) - show_from_fps) / maxf(full_frequency_fps - show_from_fps, 0.1), 0.0, 1.0)
+		if _rng.randf() > lerpf(gentle_share, 1.0, strength):
+			continue
 		# Back up along the air a little, to start where the current begins.
 		var start := q
 		var back := 0.0
@@ -223,7 +237,7 @@ func _draw_trails(eye: Vector3) -> void:
 			var l := (p - side * w) * FT
 			var r := (p + side * w) * FT
 			var c := _colour(rates[j])
-			c.a = brightness * life * pow(along, 1.6) * clampf(absf(rates[j]) / maxf(gentle_fps, 0.1), 0.35, 1.0)
+			c.a = brightness * life * pow(along, 1.6)
 			if j > 0:
 				# Two triangles between this pair of points and the last
 				# (UV.x across: 0 one edge, 1 the other, for the soft edges).
@@ -245,17 +259,11 @@ func _vert(p: Vector3, c: Color, u: float) -> void:
 	_mesh.surface_add_vertex(p)
 
 
-## Rising: green -> yellow -> orange-red; sinking: light blue -> purple.
+## Rising Colour where the air rises, Sinking Colour where it sinks, through
+## white where it's level (blending over the first 2 ft/s either way).
 func _colour(rise_fps: float) -> Color:
-	var s := absf(rise_fps)
-	if rise_fps < 0.0:
-		return Color(0.55, 0.8, 1.0).lerp(Color(0.65, 0.3, 1.0), clampf((s - gentle_fps) / maxf(strong_fps - gentle_fps, 0.1), 0.0, 1.0))
-	var green := Color(0.3, 0.95, 0.45)
-	var yellow := Color(1.0, 0.9, 0.25)
-	var red := Color(1.0, 0.4, 0.2)
-	if s < medium_fps:
-		return green.lerp(yellow, clampf((s - gentle_fps) / maxf(medium_fps - gentle_fps, 0.1), 0.0, 1.0))
-	return yellow.lerp(red, clampf((s - medium_fps) / maxf(strong_fps - medium_fps, 0.1), 0.0, 1.0))
+	var k := clampf(absf(rise_fps) / 2.0, 0.0, 1.0)
+	return Color(1.0, 1.0, 1.0).lerp(rising_colour if rise_fps >= 0.0 else sinking_colour, k)
 
 
 ## The trails' shader: light added to the scene (so they glow), soft at the
