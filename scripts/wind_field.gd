@@ -120,6 +120,17 @@ const MPH := 1.46667   # feet per second in one mile per hour
 ## centred on the top of the wall upwind. Thinner = a sharper, stronger
 ## swoop.
 @export_range(10.0, 500.0, 5.0) var shear_layer_ft: float = 80.0
+## THE ROLL IN FRONT OF A CLIFF'S BASE: where the air near the ground runs
+## into a wall, the lowest air stalls and rolls backward in a standing swirl
+## just in front of the base - down the face, back away from the wall along
+## the ground, up again a little way out. This is how fast the air runs
+## backward along the ground there, as a share of the air's speed toward the
+## wall (0 = no roll).
+@export_range(0.0, 1.5, 0.05) var cliff_roll: float = 0.5
+## How tall the roll is, as a share of the wall's height (it reaches out
+## from the wall about 1.2 times its own height). It's kept between 30 and
+## 200 ft.
+@export_range(0.05, 0.6, 0.01) var cliff_roll_height: float = 0.25
 
 @export_group("Thermals")
 ## Thermals on or off.
@@ -172,6 +183,16 @@ var sun: DirectionalLight3D = null
 ## How strongly they blow, as a share of the speeds the land gives them
 ## (1 = as given; 0.5 = half).
 @export_range(0.0, 3.0, 0.05) var river_strength: float = 1.0
+## FLOOR WIND: under a canyon's river the air doesn't go still - it keeps
+## flowing the same way, slower, all the way down to the canyon floor. This
+## is the share of the river's speed that reaches the floor (0 = calm under
+## the rivers, as before; 1 = as fast as the river's core). Real canyons:
+## about half to most of it.
+@export_range(0.0, 1.0, 0.05) var floor_wind: float = 0.6
+## Right by the ground, friction slows the air further: over this many feet
+## above the ground it eases from full (at the top of this layer) to almost
+## nothing (touching the ground). Real ground: about 50 to 100 ft.
+@export_range(5.0, 300.0, 5.0) var floor_friction_ft: float = 70.0
 
 @export_group("Jets that follow the wind")
 ## Some rivers of air only form when the wind blows a certain way, and move
@@ -316,6 +337,16 @@ var sun: DirectionalLight3D = null
 @export_range(0.0, 1.5, 0.05) var flip_strength: float = 0.8
 ## ... and flipping roughly this often (seconds; it's uneven on purpose).
 @export_range(1.0, 60.0, 0.5) var flip_seconds: float = 6.0
+## THE SWIRL ROUND A ROCK'S BASE: air sinking down a rock's front face hits
+## the ground and rolls up into a sideways swirl just in front of the base,
+## which wraps round both sides and trails behind as two spinning legs (a
+## horseshoe shape, seen from above). Flying low past a base, it kicks you
+## outward and up on its far side, inward and down on its near side. How
+## fast the air spins in it, as a share of the air's speed there (0 = none)
+## ...
+@export_range(0.0, 1.5, 0.05) var base_swirl: float = 0.6
+## ... and how far behind the rock its two legs last, in rock-widths.
+@export_range(0.5, 12.0, 0.5) var base_swirl_length: float = 4.0
 
 @export_group("Mountain waves")
 ## Strong wind blowing across a mountain range sets the air bouncing behind
@@ -651,15 +682,65 @@ func _shape(pos_ft: Vector3, ground: float, full: Vector3, main: Vector3) -> Vec
 	rough += water.w
 	last_rough = clampf(rough, 0.0, 1.5)
 	if air_rivers:
-		var river := rivers_at(pos_ft)
+		var river := rivers_at(pos_ft, ground)
 		flat += Vector3(river.x, 0.0, river.z)
 		up += river.y
+	# Rolling backward in front of a cliff's base (see Cliff Roll).
+	if cliff_roll > 0.0:
+		var roll_back := _cliff_roll_at(pos_ft, ground, flat)
+		flat += Vector3(roll_back.x, 0.0, roll_back.z)
+		up += roll_back.y
 	# All of it parts round the spires.
 	if spire_flow:
-		var bent := _around_spires(pos_ft, Vector3(flat.x, up, flat.z))
+		var bent := _around_spires(pos_ft, Vector3(flat.x, up, flat.z), ground)
 		flat = Vector3(bent.x, 0.0, bent.z)
 		up = bent.y
 	return Vector4(flat.x, main.y + up, flat.z, last_rough)
+
+
+## The standing roll in front of a cliff's base (see Cliff Roll): looking
+## the way the air near the ground is flowing, if a wall stands just ahead,
+## the lowest air runs backward along the ground, sinks down the wall's
+## face and rises again a little way out. Returns the change to the air
+## (feet per second).
+func _cliff_roll_at(pos_ft: Vector3, ground: float, flat: Vector3) -> Vector3:
+	var above := pos_ft.y - ground
+	if above > 220.0:
+		return Vector3.ZERO
+	var speed := Vector2(flat.x, flat.z).length()
+	if speed < 0.5:
+		return Vector3.ZERO
+	var dir := Vector2(flat.x, flat.z) / speed
+	# Find the wall: the first step ahead that climbs steeply. (How far
+	# ahead it is, and how tall.)
+	var wall_d := INF
+	var wall_h := 0.0
+	for d: float in [40.0, 110.0, 240.0]:
+		var rise := _ground_near(pos_ft.x + dir.x * d, pos_ft.z + dir.y * d) - ground
+		if rise > 0.7 * d:
+			wall_d = d * 0.7
+			# (Its full height: keep looking up the face.)
+			wall_h = maxf(rise, _ground_near(pos_ft.x + dir.x * (d + 300.0), pos_ft.z + dir.y * (d + 300.0)) - ground)
+			break
+	if is_inf(wall_d):
+		return Vector3.ZERO
+	# (A rock standing there isn't a cliff: its base has its own swirl - see
+	# Base Swirl.)
+	var wall_at := Vector2(pos_ft.x, pos_ft.z) + dir * wall_d / 0.7
+	for post in _posts_near(wall_at):
+		if wall_at.distance_to(post.center) < float(post.radius_ft) + 60.0:
+			return Vector3.ZERO
+	var tall := clampf(wall_h * cliff_roll_height, 30.0, 200.0)
+	var reach := tall * 1.2
+	if wall_d > reach or above > tall:
+		return Vector3.ZERO
+	var k := (1.0 - smoothstep(tall * 0.6, tall, above)) * (1.0 - smoothstep(reach * 0.5, reach, wall_d))
+	# The air flowing at the wall, turned round: from this much toward the
+	# wall to this much back away from it.
+	var back := -dir * speed * (1.0 + cliff_roll) * k
+	# Down by the face, up again at the roll's far edge.
+	var updown := speed * cliff_roll * k * 0.5 * (2.0 * wall_d / reach - 1.0)
+	return Vector3(back.x, updown, back.y)
 
 
 ## The rising air from thermals at this point (feet per second; a little
@@ -890,7 +971,7 @@ func _posts_near(p: Vector2) -> Array:
 
 ## Bends the air (this velocity, feet per second, at this point) round any
 ## spire it's near - see the Around spires settings.
-func _around_spires(pos_ft: Vector3, v: Vector3) -> Vector3:
+func _around_spires(pos_ft: Vector3, v: Vector3, ground_ft: float = NAN) -> Vector3:
 	var p := Vector2(pos_ft.x, pos_ft.z)
 	var spires: Array = _posts_near(p)
 	if spires.is_empty():
@@ -915,6 +996,8 @@ func _around_spires(pos_ft: Vector3, v: Vector3) -> Vector3:
 	var sideways := 0.0
 	var vertical := 0.0
 	var blocked := 0.0    # how much of the cross-section here is rock (feet)
+	var swirl_flat := Vector2.ZERO    # the swirls round the rocks' bases
+	var ground_here := ground_ft    # (looked up only if a base is near, if not given)
 	for sp in spires:
 		var c: Vector2 = sp.center
 		var R: float = sp.radius_ft
@@ -960,6 +1043,39 @@ func _around_spires(pos_ft: Vector3, v: Vector3) -> Vector3:
 			# not round the sides - and the sums below would divide by
 			# nothing at its middle.)
 			continue
+		# The swirl wrapped round a standing rock's base (see Base Swirl).
+		if base_swirl > 0.0 and (is_inf(bottom) or bottom < pos_ft.y):
+			if is_nan(ground_here):
+				ground_here = _ground_ft(pos_ft)
+			var stands := is_inf(bottom) or bottom < ground_here + 25.0
+			var low := pos_ft.y - ground_here
+			var h0 := clampf(0.3 * R, 8.0, 40.0)
+			if stands and low < h0 * 5.0:
+				var ring := R * 1.6
+				var dist_out := 0.0
+				var out_dir := Vector2.ZERO
+				var fade := 1.0
+				if x < 0.0:
+					# (In front: the swirl curves round the base.)
+					dist_out = r - ring
+					out_dir = rel / r
+				else:
+					# (Behind: its two legs, spreading a little as they go.)
+					var leg := ring * (1.0 + x / (6.0 * D))
+					dist_out = absf(y) - leg
+					out_dir = n * (1.0 if y >= 0.0 else -1.0)
+					fade = exp(-x / (base_swirl_length * D))
+				var dz := low - h0
+				var core_r := 0.6 * h0
+				var q2 := dist_out * dist_out + dz * dz
+				if q2 < pow(h0 * 4.0, 2.0):
+					# Spinning about the swirl's line: outward along the
+					# ground under it, inward over its top, down on the
+					# rock's side of it, up on the far side. (Fastest just
+					# off its core.)
+					var spin := 2.0 * base_swirl * U * fade * core_r / (q2 + core_r * core_r) * exp(-q2 / pow(h0 * 2.5, 2.0))
+					swirl_flat += out_dir * (-dz) * spin
+					vertical += dist_out * spin
 		var r4 := r * r * r * r
 		# Round a post: faster at its sides, slower in front ...
 		var behind := smoothstep(0.0, R, x)
@@ -1002,7 +1118,7 @@ func _around_spires(pos_ft: Vector3, v: Vector3) -> Vector3:
 	var open := clampf(1.0 - blocked / (2.0 * crowd_reach_ft), 0.3, 1.0)
 	var squeeze := 1.0 + gap_squeeze * (1.0 / open - 1.0)
 	var along := (U * squeeze + minf(faster, U * 1.5) + slower) * crowd
-	var bent := e * maxf(along, 0.0) + n * sideways
+	var bent := e * maxf(along, 0.0) + n * sideways + swirl_flat
 	v = Vector3(bent.x, v.y + vertical, bent.y)
 	# --- Narrow gaps between two rocks side by side: the jet through the gap
 	# leans to one side, then flips to the other every so often.
@@ -1088,18 +1204,21 @@ func _flip_jets(pos_ft: Vector3, p: Vector2, v: Vector3, arriving: float) -> Vec
 
 
 ## The air rivers (see the Air rivers settings): how the rivers move the air
-## at this point (feet per second; zero outside them).
-func rivers_at(pos_ft: Vector3) -> Vector3:
-	var info := river_info(pos_ft)
+## at this point (feet per second; zero outside them). (Pass the ground's
+## height under the point if it's already known, to save looking it up.)
+func rivers_at(pos_ft: Vector3, ground_ft: float = NAN) -> Vector3:
+	var info := river_info(pos_ft, ground_ft)
 	return info[0]
 
 
 ## Where a point is in the air rivers: [flow (feet per second), which river
 ## (-1 = none), how far along it (feet), how far across from its middle
 ## (-1..1 of its half width, + = right of the way it flows), how far up from
-## its core (-1..1 of its half height), how strong there (0..1)].
-func river_info(pos_ft: Vector3) -> Array:
-	var none := [Vector3.ZERO, -1, 0.0, 0.0, 0.0, 0.0]
+## its core (-1..1 of its half height; below -1 = under the tunnel), how
+## strong the tunnel is there (0..1; 0 outside the tunnel itself), how
+## strong the flow is there (0..1; this includes the floor wind under it)].
+func river_info(pos_ft: Vector3, ground_ft: float = NAN) -> Array:
+	var none := [Vector3.ZERO, -1, 0.0, 0.0, 0.0, 0.0, 0.0]
 	if not enabled or not air_rivers or river_strength <= 0.0:
 		return none
 	var rivers: Array = all_rivers()
@@ -1129,15 +1248,30 @@ func river_info(pos_ft: Vector3) -> Array:
 			var hh: float = lerpf(r.half_height_ft[i], r.half_height_ft[i + 1], t)
 			var u := across / hw
 			var v := (pos_ft.y - core) / hh
-			if absf(v) < 1.0:
-				# A flat core over the middle half, easing to nothing at
-				# the edges, top and bottom.
-				var k := (1.0 - smoothstep(0.5, 1.0, absf(u))) * (1.0 - smoothstep(0.5, 1.0, absf(v)))
-				if k > best[5]:
-					var mph: float = lerpf(r.speed_mph[i], r.speed_mph[i + 1], t)
-					var rise: float = r.core_ft[i + 1] - r.core_ft[i]
-					var way := Vector3(ab.x, rise, ab.y).normalized()
-					best = [way * mph * MPH * river_strength * k, ri, run + seg * t, u, v, k]
+			# A flat core over the middle half, easing to nothing at the
+			# edges and top. (k: how strong the tunnel itself is here.)
+			var ku := 1.0 - smoothstep(0.5, 1.0, absf(u))
+			var kv := 1.0 - smoothstep(0.5, 1.0, absf(v)) if absf(v) < 1.0 else 0.0
+			var k := ku * kv
+			# Below the core of a canyon's river, the air never drops under
+			# the floor share, down to the ground (see Floor Wind). (The
+			# jets that follow the wind are out in the open sky: they fade
+			# out underneath as before.)
+			var kf := k
+			if v < 0.0 and not r.get("follows_wind", false):
+				kf = ku * maxf(kv, floor_wind)
+			if kf > best[6]:
+				var mph: float = lerpf(r.speed_mph[i], r.speed_mph[i + 1], t)
+				var rise: float = r.core_ft[i + 1] - r.core_ft[i]
+				var way := Vector3(ab.x, rise, ab.y).normalized()
+				best = [way * mph * MPH * river_strength * kf, ri, run + seg * t, u, v, k, kf]
+	# Right by the ground, friction slows it (see Floor Friction Ft).
+	if best[6] > 0.0 and floor_friction_ft > 0.0:
+		# (The exact ground here - the rough patches would smear a spire's
+		# height out round it.)
+		var above := pos_ft.y - (_ground_ft(pos_ft) if is_nan(ground_ft) else ground_ft)
+		if above < floor_friction_ft:
+			best[0] = best[0] * pow(clampf(above / floor_friction_ft, 0.02, 1.0), 0.35)
 	return best
 
 
