@@ -285,6 +285,37 @@ var sun: DirectionalLight3D = null
 ## How fast the air turns down the front face, as a share of the speed
 ## reaching the spire.
 @export_range(0.0, 1.0, 0.05) var front_downwash: float = 0.4
+## SHORT ROCKS (the air reaches above them): the air crossing a top speeds
+## up by this share of its speed ...
+@export_range(0.0, 1.0, 0.05) var tip_speedup: float = 0.35
+## ... and spills down behind it at up to this share of its speed (with a
+## little rising just outside, from the pair of swirls trailing off the
+## tip). This is the "swoop over the top": up over a short spire, then a
+## downward sweep behind it.
+@export_range(0.0, 1.5, 0.05) var tip_downwash: float = 0.5
+## CROWDS: among lots of rock the air slows down (the more rock, the
+## slower), and the air it pushes out goes over the tops, running faster
+## just above them. How much a full crowd slows it (1 = to half speed) ...
+@export_range(0.0, 4.0, 0.05) var crowd_drag: float = 0.3
+## ... and how much faster it runs just over a full crowd's tops (0.3 = 30%
+## faster).
+@export_range(0.0, 2.0, 0.05) var crowd_skim: float = 0.35
+## GAPS: the air has to get past the rock, so where rock fills part of a
+## cross-section, it runs faster through what's left open. 1 = as much
+## faster as the air really would (half the way blocked = twice as fast);
+## lower = less.
+@export_range(0.0, 1.5, 0.05) var gap_squeeze: float = 0.8
+## How far round a point (feet) counts as the crowd it's in (and how wide a
+## cross-section the gaps share: twice this).
+@export_range(100.0, 2000.0, 10.0) var crowd_reach_ft: float = 400.0
+## FLIPPING JETS: two rocks side by side with a gap narrower than this many
+## spire-widths (their two widths added) make a jet that leans to one side
+## behind them and flips now and then ...
+@export_range(0.0, 3.0, 0.05) var flip_gap: float = 0.6
+## ... pushing sideways at up to this share of the air's speed ...
+@export_range(0.0, 1.5, 0.05) var flip_strength: float = 0.8
+## ... and flipping roughly this often (seconds; it's uneven on purpose).
+@export_range(1.0, 60.0, 0.5) var flip_seconds: float = 6.0
 
 @export_group("Mountain waves")
 ## Strong wind blowing across a mountain range sets the air bouncing behind
@@ -810,6 +841,34 @@ var _post_cells_built := false
 const POST_CELL_FT := 1000.0
 
 
+## Finds the pairs of rocks standing close side by side (see _flip_jets) and
+## sorts them into the same squares.
+func _find_pairs() -> void:
+	var all: Array = _land_features().get("spires", [])
+	for a in all.size():
+		for b in range(a + 1, all.size()):
+			var A: Dictionary = all[a]
+			var B: Dictionary = all[b]
+			var ca: Vector2 = A.center
+			var cb: Vector2 = B.center
+			var ra: float = A.radius_ft
+			var rb: float = B.radius_ft
+			var dist := ca.distance_to(cb)
+			var gap := dist - ra - rb
+			var d := ra + rb
+			if gap <= 0.0 or gap > flip_gap * d:
+				continue
+			var pr := {"mid": (ca * rb + cb * ra) / (ra + rb), "axis": (cb - ca) / dist, "gap": gap, "d": d, "top": minf(A.top_ft, B.top_ft), "bottom": maxf(A.get("bottom_ft", -INF), B.get("bottom_ft", -INF)), "seed": fposmod(ca.x * 0.013 + cb.y * 0.029, TAU)}
+			var mid: Vector2 = pr.mid
+			var reach := 7.0 * d
+			for cz in range(floori((mid.y - reach) / POST_CELL_FT), floori((mid.y + reach) / POST_CELL_FT) + 1):
+				for cx in range(floori((mid.x - reach) / POST_CELL_FT), floori((mid.x + reach) / POST_CELL_FT) + 1):
+					var key := Vector2i(cx, cz)
+					if not _pairs_cells.has(key):
+						_pairs_cells[key] = []
+					_pairs_cells[key].append(pr)
+
+
 ## The spires and obstacles whose effect on the air could reach this point:
 ## they're sorted once into squares 1000 ft across, by how far their wakes
 ## reach, so each point only looks at the few near it.
@@ -818,13 +877,14 @@ func _posts_near(p: Vector2) -> Array:
 		_post_cells_built = true
 		for sp in _land_features().get("spires", []):
 			var c: Vector2 = sp.center
-			var reach: float = float(sp.radius_ft) * (2.0 + 2.0 * wake_length)
+			var reach: float = maxf(float(sp.radius_ft) * (2.0 + wake_length * 1.5), crowd_reach_ft)
 			for cz in range(floori((c.y - reach) / POST_CELL_FT), floori((c.y + reach) / POST_CELL_FT) + 1):
 				for cx in range(floori((c.x - reach) / POST_CELL_FT), floori((c.x + reach) / POST_CELL_FT) + 1):
 					var key := Vector2i(cx, cz)
 					if not _post_cells.has(key):
 						_post_cells[key] = []
 					_post_cells[key].append(sp)
+		_find_pairs()
 	return _post_cells.get(Vector2i(floori(p.x / POST_CELL_FT), floori(p.y / POST_CELL_FT)), [])
 
 
@@ -835,81 +895,195 @@ func _around_spires(pos_ft: Vector3, v: Vector3) -> Vector3:
 	var spires: Array = _posts_near(p)
 	if spires.is_empty():
 		return v
+	# (The air as it arrives, before the rocks change it: the pushes below are
+	# sized from this.)
+	var flat0 := Vector2(v.x, v.z)
+	var U := flat0.length()
+	if U < 0.5:
+		return v
+	var e := flat0 / U
+	var n := Vector2(-e.y, e.x)
+	# --- A crowd of rock slows the air among it a little, and the air it
+	# pushes out runs over the tops (see Crowd Drag and Crowd Skim).
+	var crowd := _crowd_factor(pos_ft, p, spires)
+	# How the rocks change it. Speed-ups (past their sides, over their tops,
+	# and through the gaps between them) add up; slow-downs (wakes and the
+	# air piling up in front) don't - only the strongest counts, since a
+	# point behind two rocks is sheltered once, not twice.
+	var faster := 0.0
+	var slower := 0.0
+	var sideways := 0.0
+	var vertical := 0.0
+	var blocked := 0.0    # how much of the cross-section here is rock (feet)
 	for sp in spires:
 		var c: Vector2 = sp.center
 		var R: float = sp.radius_ft
 		var rel := p - c
 		var r := rel.length()
-		if r > R * (2.0 + 2.0 * wake_length):
+		if r > R * (2.0 + wake_length * 1.5):
 			continue
 		var top: float = sp.top_ft
 		var bottom: float = sp.get("bottom_ft", -INF)
-		if pos_ft.y > top + R or pos_ft.y < bottom - R:
+		if pos_ft.y > top + 2.5 * R or pos_ft.y < bottom - R:
 			continue
-		var flat := Vector2(v.x, v.z)
-		var U := flat.length()
-		if U < 0.5:
-			continue
+		var x := rel.dot(e)     # downstream of the rock's middle
+		var y := rel.dot(n)     # across
+		var D := 2.0 * R
+		# How much of it there is at this height: full below the top,
+		# fading out just above it (and under a floating island's underside).
+		var hk := 1.0 - smoothstep(top - R * 0.5, top + R, pos_ft.y)
+		if not is_inf(bottom):
+			hk *= smoothstep(bottom - R, bottom + R * 0.5, pos_ft.y)
+		# (Rock in the cross-section through here.)
+		if absf(x) < R:
+			blocked += 2.0 * sqrt(maxf(R * R - x * x, 0.0)) * hk
+		# --- Over a short rock's top: faster across it, then spilling down
+		# behind it, with a pair of tumbling swirls trailing off the tip
+		# (down between them, up just outside them).
+		if pos_ft.y > top - R and is_inf(bottom):
+			var above := pos_ft.y - top
+			if above > 0.0 and r < 1.3 * R:
+				faster += tip_speedup * U * (1.0 - smoothstep(0.0, 1.5 * R, above)) * (1.0 - smoothstep(0.6 * R, 1.3 * R, r))
+			if x > 0.0:
+				var sink_at := top - 0.4 * R - x * 0.15
+				var hf := exp(-pow((pos_ft.y - sink_at) / (1.2 * R), 2.0))
+				var fade_t := exp(-x / (4.0 * D)) * smoothstep(0.0, R, x)
+				vertical -= tip_downwash * U * fade_t * hf * exp(-pow(y / R, 2.0))
+				vertical += tip_downwash * 0.35 * U * fade_t * hf * exp(-pow((absf(y) - 1.6 * R) / (0.5 * R), 2.0))
+			if pos_ft.y > top + R:
+				continue
 		if r < R:
 			if pos_ft.y < top and pos_ft.y > bottom:
 				# (Inside the rock.)
 				return Vector3.ZERO
-			# (Right over a floating island's top or under it: the air passes
-			# over or under, not round the sides, so the sideways parting
-			# below doesn't apply - and would divide by nothing at its middle.)
+			# (Right over a top or under a floating island: over or under it,
+			# not round the sides - and the sums below would divide by
+			# nothing at its middle.)
 			continue
-		# How much of it there is at this height: full below the top,
-		# fading out just above it.
-		var hk := 1.0 - smoothstep(top - R * 0.5, top + R, pos_ft.y)
-		# (A floating island's underside: the air passes under it too.)
-		if not is_inf(bottom):
-			hk *= smoothstep(bottom - R, bottom + R * 0.5, pos_ft.y)
-		var e := flat / U
-		var n := Vector2(-e.y, e.x)
-		var x := rel.dot(e)     # downstream of the spire's middle
-		var y := rel.dot(n)     # across
-		var r2 := r * r
-		var r4 := r2 * r2
-		# Flowing round a round post: faster at the sides, slower in front
-		# (scaled down to Flank Speedup) ...
-		var du := -U * R * R * (x * x - y * y) / r4 * flank_speedup
-		var dw := -U * 2.0 * R * R * x * y / r4 * flank_speedup
-		# ... behind, the wake takes over from that.
+		var r4 := r * r * r * r
+		# Round a post: faster at its sides, slower in front ...
 		var behind := smoothstep(0.0, R, x)
-		du *= 1.0 - behind
-		dw *= 1.0 - behind
-		var D := 2.0 * R
+		var du := -U * R * R * (x * x - y * y) / r4 * flank_speedup * (1.0 - behind)
+		var dw := -U * 2.0 * R * R * x * y / r4 * flank_speedup * (1.0 - behind)
+		# ... and behind, the calm wake, with its swirls peeling off one side
+		# then the other, drifting downstream.
 		if x > 0.0:
 			var spread := R * (1.0 + x / (3.0 * D))
 			var fade := exp(-x / (wake_length * D))
 			du -= U * wake_calm * fade * exp(-pow(y / spread, 2.0)) * behind
-			# The swirls: peeling off one side then the other, drifting
-			# downstream at most of the speed.
-			if eddy_strength > 0.0:
+			if eddy_strength > 0.0 and x < wake_length * D and absf(y) < 3.0 * D:
 				var gap := eddy_spacing * D * 0.5
 				var travel := 0.85 * U * time_s / gap
 				var first := floori(travel)
 				var part := travel - first
 				var core := 0.4 * R
-				for k in 6:
+				for k in 4:
 					var xk := R + (part + k) * gap
 					var m := first - k
 					var side := 1.0 if posmod(m, 2) == 0 else -1.0
-					var yk := side * 0.3 * D
-					var dv := Vector2(x - xk, y - yk)
-					var d2 := dv.length_squared()
-					# (The swirls on one side spin one way, the other side the
+					var dv := Vector2(x - xk, y - side * 0.3 * D)
+					# (One side's swirls spin one way, the other side's the
 					# other - each turning back toward the wake's middle.)
 					var spin := -side * eddy_strength * U * R * exp(-xk / (wake_length * D)) * smoothstep(R, 2.0 * R, xk)
-					var swirl := Vector2(-dv.y, dv.x) * spin / (d2 + core * core)
-					du += swirl.x
-					dw += swirl.y
+					var swirl := Vector2(-dv.y, dv.x) * spin / (dv.length_squared() + core * core)
+					du += swirl.dot(e)
+					dw += swirl.dot(n)
 		# Down the front face.
-		var dz := 0.0
 		if x < 0.0:
-			dz = -front_downwash * U * exp(-pow((r - R) / (0.6 * R), 2.0)) * pow(-x / r, 2.0)
-		var bent := e * (U + du * hk) + n * dw * hk
-		v = Vector3(bent.x, v.y + dz * hk, bent.y)
+			vertical -= front_downwash * U * exp(-pow((r - R) / (0.6 * R), 2.0)) * pow(-x / r, 2.0) * hk
+		du *= hk
+		if du > 0.0:
+			faster += du
+		else:
+			slower = minf(slower, du)
+		sideways += dw * hk
+	# Through the gaps: the same air has to get past the rock in this
+	# cross-section, so it runs faster in what's left open (see Gap Squeeze).
+	var open := clampf(1.0 - blocked / (2.0 * crowd_reach_ft), 0.3, 1.0)
+	var squeeze := 1.0 + gap_squeeze * (1.0 / open - 1.0)
+	var along := (U * squeeze + minf(faster, U * 1.5) + slower) * crowd
+	var bent := e * maxf(along, 0.0) + n * sideways
+	v = Vector3(bent.x, v.y + vertical, bent.y)
+	# --- Narrow gaps between two rocks side by side: the jet through the gap
+	# leans to one side, then flips to the other every so often.
+	v = _flip_jets(pos_ft, p, v, U)
+	return v
+
+
+## Crowding (see Crowd Drag and Crowd Skim): how much rock stands round this
+## point (within Crowd Reach Ft) slows the air among it, below the rocks'
+## tops; just above their tops the air pushed out from among them runs
+## faster. Returns the factor its speed is multiplied by.
+func _crowd_factor(pos_ft: Vector3, p: Vector2, spires: Array) -> float:
+	if crowd_drag <= 0.0 and crowd_skim <= 0.0:
+		return 1.0
+	var share := 0.0    # how much of the ground round here the rock covers
+	var tops := 0.0
+	var weight := 0.0
+	var reach2 := crowd_reach_ft * crowd_reach_ft
+	for sp in spires:
+		var R: float = sp.radius_ft
+		var d2 := p.distance_squared_to(sp.center)
+		if d2 > reach2:
+			continue
+		var bottom: float = sp.get("bottom_ft", -INF)
+		if pos_ft.y < bottom:
+			continue
+		share += R * R / reach2
+		tops += float(sp.top_ft) * R * R
+		weight += R * R
+	if share <= 0.0:
+		return 1.0
+	var top := tops / weight
+	var dense := share / CROWD_FULL_SHARE
+	var depth := 150.0
+	var among := 1.0 - smoothstep(top - depth * 0.5, top + depth * 0.5, pos_ft.y)
+	var over := smoothstep(top - depth * 0.5, top + depth * 0.5, pos_ft.y) * (1.0 - smoothstep(top + depth, top + depth * 3.0, pos_ft.y))
+	return lerpf(1.0, 1.0 / (1.0 + crowd_drag * dense), among) * (1.0 + crowd_skim * minf(dense, 2.0) * over)
+
+
+## How much of the ground the rock covers in a "full" crowd (a share): at
+## this, Crowd Drag applies in full.
+const CROWD_FULL_SHARE := 0.05
+
+
+var _pairs_cells := {}
+
+
+## The flipping jets (see Flip Strength): for each pair of rocks standing
+## close side by side (their gap narrower than Flip Gap spire-widths), the
+## air squeezing through the gap leans hard to one side behind them, and
+## every so often flips to the other.
+func _flip_jets(pos_ft: Vector3, p: Vector2, v: Vector3, arriving: float) -> Vector3:
+	if flip_strength <= 0.0:
+		return v
+	var pairs: Array = _pairs_cells.get(Vector2i(floori(p.x / POST_CELL_FT), floori(p.y / POST_CELL_FT)), [])
+	for pr in pairs:
+		if pos_ft.y > float(pr.top) or pos_ft.y < float(pr.bottom):
+			continue
+		var flat := Vector2(v.x, v.z)
+		if flat.length() < 0.1:
+			continue
+		var U := arriving
+		var e := flat.normalized()
+		var axis: Vector2 = pr.axis
+		# (Only for rocks standing side by side across the flow.)
+		if absf(axis.dot(e)) > 0.5:
+			continue
+		var n := Vector2(-e.y, e.x)
+		var rel: Vector2 = p - (pr.mid as Vector2)
+		var x := rel.dot(e)
+		var y := rel.dot(n)
+		var D: float = pr.d
+		var gap: float = pr.gap
+		if x < -0.5 * D or x > 6.0 * D or absf(y) > gap * 0.5 + D:
+			continue
+		# Which way it leans now: two slow, uneven swings make it flip at
+		# odd times.
+		var t: float = time_s / flip_seconds + float(pr.seed)
+		var lean := clampf((sin(t) + 0.6 * sin(t * 2.37 + 1.3)) * 3.0, -1.0, 1.0)
+		var push := flip_strength * U * lean * smoothstep(-0.5 * D, 0.5 * D, x) * exp(-x / (3.0 * D)) * exp(-pow(y / (gap * 0.5 + D * 0.5), 2.0))
+		v += Vector3(n.x, 0.0, n.y) * push * signf(axis.dot(n))
 	return v
 
 

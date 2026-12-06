@@ -78,8 +78,29 @@ const WEST := Vector2(-0.70710678, 0.70710678)
 @export_range(0.15, 1.0, 0.05) var slot_width: float = 0.35
 ## How wide a basin is, as a share of the canyon's normal width there.
 @export_range(0.8, 2.0, 0.05) var basin_width: float = 1.15
-## How many extra spires stand in each basin.
-@export_range(0, 8, 1) var basin_spires: int = 3
+
+@export_group("Spire fields (in the basins)")
+## Each basin is littered with spires in staggered rows across it, so the
+## air (and you) must weave: a slalom through the gaps, sheltered pockets
+## behind rocks, fast jets between close pairs, and short rocks to swoop
+## over.
+## How much of each basin's length the field fills (0..1).
+@export_range(0.0, 1.0, 0.05) var field_length: float = 0.9
+## How far apart the rows are, along the canyon (feet).
+@export_range(80.0, 1000.0, 10.0) var field_row_spacing_ft: float = 260.0
+## How far apart the spires in a row are, across the canyon (feet).
+@export_range(80.0, 1000.0, 10.0) var field_across_spacing_ft: float = 300.0
+## Their widths, least and most (feet).
+@export_range(20.0, 300.0, 5.0) var field_width_least_ft: float = 40.0
+@export_range(20.0, 400.0, 5.0) var field_width_most_ft: float = 150.0
+## How often a spire gets a close partner beside it (0..1).
+@export_range(0.0, 1.0, 0.05) var field_pair_chance: float = 0.25
+## What share of them are short, and how far below the rim their tops are
+## (feet; the canyon is about 800 ft deep, and the air river's top about
+## 300 ft below the rim).
+@export_range(0.0, 1.0, 0.05) var field_short_share: float = 0.4
+@export_range(100.0, 900.0, 10.0) var field_short_below_least_ft: float = 380.0
+@export_range(100.0, 900.0, 10.0) var field_short_below_most_ft: float = 600.0
 
 @export_group("Sky obstacles (stand-in shapes)")
 ## Rock islands floating in the air and stone arches, standing in the air's
@@ -354,33 +375,39 @@ func plan() -> void:
 		var top_h := rim - _rng.randf_range(spire_below_rim_min_ft, maxf(spire_below_rim_max_ft, spire_below_rim_min_ft)) * FT
 		spires.append({"c": c, "top_r": top_r, "top_h": top_h})
 		placed += 1
-	# --- Extra spires crowding each basin, scattered across it, clear of
-	# the water and of each other.
+	# --- Spire fields littering each basin: staggered rows across it (a
+	# slalom), some rocks in close side-by-side pairs (flipping jets), mixed
+	# widths, and some short enough for the air to spill over (see Spire
+	# fields). All clear of the water.
 	if slot_count > 0:
-		for b in slot_count + 1:
-			var tb := 0.1 + b * 0.8 / slot_count
+		for bi in slot_count + 1:
+			var tb := 0.1 + bi * 0.8 / slot_count
 			if tb < 0.12 or tb > 0.88 or absf(tb - hub_t) < 0.1:
 				continue
-			for k in basin_spires:
-				for attempt in 12:
-					var t := tb + _rng.randf_range(-0.035, 0.035)
-					var at := _along(main_pts, main_ts, t)
-					var half := _canyon_half_width(t)
-					var across := _rng.randf_range(-0.75, 0.75) * half
-					var water := 0.35 * half * sin(TAU * river_swings * t)
-					var top_r := _rng.randf_range(spire_top_min_ft, maxf(spire_top_max_ft, spire_top_min_ft)) * FT * 0.5
-					if absf(across - water) < river_width_ft * FT * 0.5 + top_r * 1.5 + 15.0:
-						continue
-					var c: Vector2 = at[0] + at[1] * across
-					var clear := true
-					for other in spires:
-						if c.distance_to(other.c) < (top_r + float(other.top_r)) * 1.6 + 30.0:
-							clear = false
-					if not clear:
-						continue
-					var top_h := rim - _rng.randf_range(spire_below_rim_min_ft, maxf(spire_below_rim_max_ft, spire_below_rim_min_ft)) * FT
-					spires.append({"c": c, "top_r": top_r, "top_h": top_h})
-					break
+			# (The basin reaches about a third of the way to each slot.)
+			var span := 0.8 / slot_count * 0.33 * field_length
+			var row_t := field_row_spacing_ft * FT / maxf(_length(main_pts), 1.0)
+			var rows := int(span * 2.0 / row_t)
+			for k in rows + 1:
+				var t := tb - span + k * row_t
+				if t <= 0.02 or t >= 0.98:
+					continue
+				var at := _along(main_pts, main_ts, t)
+				var half := _canyon_half_width(t)
+				var water := 0.35 * half * sin(TAU * river_swings * t)
+				var across_gap := field_across_spacing_ft * FT
+				# Staggered: every other row shifted half a gap.
+				var shift := across_gap * (0.5 if k % 2 == 1 else 0.0)
+				var y := -half * 0.85 + shift + _rng.randf_range(-0.15, 0.15) * across_gap
+				while y < half * 0.85:
+					_field_spire(at, y, water, half)
+					# Now and then a close partner beside it.
+					if _rng.randf() < field_pair_chance:
+						var last: Dictionary = spires[spires.size() - 1] if not spires.is_empty() else {}
+						if not last.is_empty():
+							var gap := (float(last.top_r) * 2.0) * _rng.randf_range(0.25, 0.55)
+							_field_spire(at, y + float(last.top_r) * 2.0 + gap, water, half, float(last.top_r) * _rng.randf_range(0.7, 1.2))
+					y += across_gap * _rng.randf_range(0.8, 1.2)
 	mountain_mid = center + NORTH * (radius + mountain_distance_ft * FT)
 	_plan_obstacles(exit_pt)
 
@@ -562,6 +589,29 @@ func wind_features() -> Dictionary:
 		"spires": _spires_ft(),
 		"waves": [{"center": mountain_mid / FT, "across": NORTH, "width_ft": 1500.0 / FT, "half_length_ft": 2800.0 * 1.2 / FT, "top_ft": mountain_height_ft + _base_ft(), "base_ft": _base_ft()}],
 	}
+
+
+## One spire of a basin's field: at a point across the canyon (y, meters
+## from the middle line at "at"), if it's clear of the water and of the
+## other spires. Its width is mixed (Field Width Least/Most, or "r" if
+## given); a share of them (Field Short Share) are short, their tops well
+## down in the air river so the air spills over them.
+func _field_spire(at: Array, y: float, water: float, half: float, r: float = -1.0) -> void:
+	if absf(y) > half * 0.9:
+		return
+	var top_r := r if r > 0.0 else _rng.randf_range(field_width_least_ft, field_width_most_ft) * FT * 0.5
+	if absf(y - water) < river_width_ft * FT * 0.5 + top_r + 10.0:
+		return
+	var c: Vector2 = at[0] + at[1] * y
+	for other in spires:
+		if c.distance_to(other.c) < top_r + float(other.top_r) + 6.0:
+			return
+	var below: float
+	if _rng.randf() < field_short_share:
+		below = _rng.randf_range(field_short_below_least_ft, field_short_below_most_ft)
+	else:
+		below = _rng.randf_range(spire_below_rim_min_ft, maxf(spire_below_rim_max_ft, spire_below_rim_min_ft))
+	spires.append({"c": c, "top_r": top_r, "top_h": rim - below * FT})
 
 
 ## The main canyon's half width (meters) part way along it (t: 0 at its
