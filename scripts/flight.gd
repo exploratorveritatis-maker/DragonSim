@@ -427,6 +427,12 @@ var flying := true
 ## skid and slew); 1 = as much again; higher = tighter. Turn it down as
 ## you get better.
 @export_range(0.0, 3.0, 0.05) var steadying_tail: float = 1.0
+## In the direct stick layouts: how much his tail swings him round with his
+## bank (a "coordinated" turn). 0 = not at all - rolling onto his side keeps
+## him on his line, so he can thread a gap; turning is up to you (the
+## rudder, the pivot, or banking and pulling). 1 = fully: banking turns him
+## by itself, as Tilt steering does.
+@export_range(0.0, 1.0, 0.05) var direct_turn_with_bank: float = 0.0
 
 @export_group("Ground and start")
 ## Height of the ground, in feet, where there's no terrain (and everywhere
@@ -1377,10 +1383,11 @@ func _steering(f: Frame) -> Vector2:
 	# it. While steering, the air's steadying works relative to that turn
 	# instead of fighting it.
 	_turn_ref = Vector3.ZERO
-	# (The direct stick layouts get it too, through the steadying tail: his
-	# tail swings him round with the turn his bank makes, so banking turns
-	# him instead of the air fighting it - see Steadying Tail.)
-	var coord := steer_coordination if f.holding else (clampf(steadying_tail, 0.0, 1.0) * steer_coordination if pen.direct_steer and not on_ground and _hang < 0.5 else 0.0)
+	# (The direct stick layouts only if Direct Turn With Bank is above 0: by
+	# default banking there does NOT turn him by itself, so he can roll onto
+	# his side to thread a gap without swinging off his line. Turning is the
+	# rudder, the pivot, or banking and pulling.)
+	var coord := steer_coordination if f.holding else (direct_turn_with_bank * steer_coordination if pen.direct_steer and not on_ground and _hang < 0.5 else 0.0)
 	if coord > 0.0 and absf(lean_deg) < 80.0:
 		var omega := clampf(G * tan(deg_to_rad(lean_deg)) / maxf(f.speed, 15.0), -2.0, 2.0) * coord
 		var spin_world := Vector3.UP * -omega
