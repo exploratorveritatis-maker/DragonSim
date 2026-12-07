@@ -63,6 +63,15 @@ func _ready() -> void:
 	for k in 8:
 		row += " %.0f ft along: %.0f ft," % [tight[k][1], tight[k][0]]
 	lines.append(row)
+	var narrow := INF
+	var wide := 0.0
+	var zz := 0.0
+	while zz <= L:
+		var ln2: PackedFloat32Array = leg._line(zz)
+		narrow = minf(narrow, ln2[2] * 2.0)
+		wide = maxf(wide, ln2[2] * 2.0)
+		zz += 10.0
+	lines.append("Canyon width (wall to wall, before the rough walls): %.0f to %.0f ft; %d spires and fins" % [narrow, wide, leg._feats.size()])
 	var file := FileAccess.open("res://tests/passage_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()

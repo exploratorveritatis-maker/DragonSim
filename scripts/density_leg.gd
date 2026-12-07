@@ -69,8 +69,8 @@ const FEAT_CELL := 200.0
 @export_range(0.0, 1000.0, 10.0) var floor_end_ft: float = 280.0
 ## Half the canyon's width in its slots and in its basins (feet; the whole
 ## width is twice this).
-@export_range(30.0, 400.0, 5.0) var slot_half_width_ft: float = 65.0
-@export_range(30.0, 600.0, 5.0) var basin_half_width_ft: float = 170.0
+@export_range(30.0, 400.0, 5.0) var slot_half_width_ft: float = 78.0
+@export_range(30.0, 600.0, 5.0) var basin_half_width_ft: float = 204.0
 ## How far from one slot to the next, along the canyon (feet).
 @export_range(400.0, 5000.0, 50.0) var slot_spacing_ft: float = 1300.0
 ## How far the canyon wanders to each side (feet), and how long one full
