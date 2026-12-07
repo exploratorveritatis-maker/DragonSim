@@ -132,6 +132,11 @@ const FEAT_CELL := 200.0
 ## The grid's cell size (feet). Smaller = finer rock, but slower to build
 ## and more triangles to draw.
 @export_range(6.0, 40.0, 1.0) var cell_ft: float = 16.0
+## The spires' and fins' colour: pale fossil stone, to stand out from the
+## warm canyon walls behind them ...
+@export var feature_color := Color(0.86, 0.84, 0.78)
+## ... and how brightly their edges are outlined (0 = not at all).
+@export_range(0.0, 2.0, 0.05) var feature_edge_glow: float = 0.35
 ## Build on several threads at once.
 @export var use_threads := true
 ## Show the build report and frames per second at the top of the screen.
@@ -690,28 +695,45 @@ func _make_material() -> void:
 shader_type spatial;
 render_mode cull_disabled;
 uniform float rim_ft = 900.0;
+uniform vec3 feature_color = vec3(0.86, 0.84, 0.78);
+uniform float feature_edge_glow = 0.35;
 varying vec3 wpos;
 varying vec3 wnrm;
+varying float feature;
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz / 0.3048;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	feature = COLOR.r;
 }
 void fragment() {
-	// Rock in layered bands, a little patchy; grass on the plateau top and
-	// sandy flats lower down.
+	// The canyon: rock in warm layered bands, a little patchy; grass on the
+	// plateau top and sandy flats lower down.
 	float band = 0.5 + 0.5 * sin(wpos.y / 23.0 + sin(wpos.x / 310.0 + wpos.z / 270.0) * 1.7);
 	vec3 rock = mix(vec3(0.50, 0.32, 0.22), vec3(0.74, 0.54, 0.38), band);
 	float speck = fract(sin(dot(floor(wpos / 7.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 	rock *= 0.9 + 0.15 * speck;
 	float flat_ground = smoothstep(0.72, 0.9, wnrm.y);
 	vec3 top = wpos.y > rim_ft - 30.0 ? vec3(0.40, 0.47, 0.26) : vec3(0.70, 0.60, 0.43);
-	ALBEDO = mix(rock, top, flat_ground);
+	vec3 col = mix(rock, top, flat_ground);
+	// Spires and fins: pale fossil stone with dark vertical grooves (like
+	// petrified bark), darker toward their feet - so they stand out from
+	// the warm walls behind them.
+	float grooves = 0.5 + 0.5 * sin((wpos.x + wpos.z) * 0.45 + sin(wpos.y * 0.03) * 2.0);
+	vec3 fossil = feature_color * mix(0.62, 1.0, grooves) * mix(0.6, 1.0, smoothstep(150.0, 700.0, wpos.y));
+	col = mix(col, fossil, smoothstep(0.3, 0.7, feature));
+	ALBEDO = col;
 	ROUGHNESS = 0.95;
+	// A soft bright edge round each spire and fin, where it turns away
+	// from the camera, outlining it against whatever's behind.
+	float edge = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	EMISSION = feature_color * edge * feature_edge_glow * smoothstep(0.3, 0.7, feature);
 }
 """
 	_mat = ShaderMaterial.new()
 	_mat.shader = sh
 	_mat.set_shader_parameter("rim_ft", rim_ft)
+	_mat.set_shader_parameter("feature_color", Vector3(feature_color.r, feature_color.g, feature_color.b))
+	_mat.set_shader_parameter("feature_edge_glow", feature_edge_glow)
 
 
 ## Starts building the rock's surface chunk by chunk (see the notes at the
@@ -784,6 +806,7 @@ func _finish_field() -> void:
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = verts
 		arrays[Mesh.ARRAY_NORMAL] = norms
+		arrays[Mesh.ARRAY_COLOR] = r[4]
 		arrays[Mesh.ARRAY_INDEX] = idx
 		var am := ArrayMesh.new()
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -876,6 +899,7 @@ func _mesh_chunk(i: int) -> void:
 	cell_vert.fill(-1)
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
 	var corner := PackedFloat32Array()
 	corner.resize(8)
 	for z in C:
@@ -913,6 +937,18 @@ func _mesh_chunk(i: int) -> void:
 				cell_vert[(z * C + y) * C + x] = verts.size()
 				var p_ft := origin + (Vector3(x - 1, y - 1, z - 1) + local) * cs
 				verts.append(p_ft * FT)
+				# Spire or fin, or the canyon itself? (Whichever surface is
+				# nearer: the shader colours them differently, so the spires
+				# and fins stand out from the walls behind them.)
+				var is_feature := 0.0
+				var cell_f: PackedInt32Array = _feat_cells.get(floori(p_ft.x / FEAT_CELL) * 100003 + floori(p_ft.z / FEAT_CELL), EMPTY)
+				if not cell_f.is_empty():
+					var dg := absf(_ground_sdf(p_ft.x, p_ft.y, p_ft.z, true))
+					for fb in cell_f:
+						if absf(_feature_sdf(fb, p_ft.x, p_ft.y, p_ft.z, true)) < dg:
+							is_feature = 1.0
+							break
+				cols.append(Color(is_feature, 0.0, 0.0))
 				norms.append(g.normalized() if g.length() > 0.0001 else Vector3.UP)
 	# Squares across each grid edge where rock meets air (edges starting at
 	# points 0 .. N-1 belong to this chunk; the four cells round each edge).
@@ -966,7 +1002,7 @@ func _mesh_chunk(i: int) -> void:
 						idx.append_array([q[0], q[2], q[1], q[0], q[3], q[2]])
 					else:
 						idx.append_array([q[0], q[1], q[2], q[0], q[2], q[3]])
-	_results[i] = [verts, norms, idx, measured]
+	_results[i] = [verts, norms, idx, measured, cols]
 	_count_done()
 
 
@@ -1021,6 +1057,8 @@ func _mesh_flats() -> void:
 		var d: Vector3 = qd[3] * FT
 		for tri in [[a, c, b], [a, d, c]]:
 			for v in tri:
+				# (Black: not a spire or fin - see the shader.)
+				st.set_color(Color(0.0, 0.0, 0.0))
 				st.set_normal(Vector3.UP)
 				st.add_vertex(v)
 				faces.append(v)
