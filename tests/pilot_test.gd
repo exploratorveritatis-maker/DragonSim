@@ -18,7 +18,7 @@ const MPH := 1.46667
 const STEP := 15.0
 
 ## The pilot's speed (mph).
-@export var target_mph := 60.0
+@export var target_mph := 40.0
 ## The route stays at least this far from rock (feet).
 @export var route_clear_ft := 16.0
 ## How far ahead on the route the pilot aims, in seconds of flight.
@@ -59,7 +59,7 @@ func _ready() -> void:
 		shape += " %.0f: %.0f, %.0f |" % [l.y, route[n].y, leg.distance_ft(route[n])]
 	_note(shape)
 	await _calibrate()
-	await _turning()
+	# await _turning()   (measured before)
 	# Start at the route's beginning, heading along it.
 	var a: Vector3 = route[0]
 	var b: Vector3 = route[mini(6, route.size() - 1)]
@@ -73,7 +73,13 @@ func _ready() -> void:
 	fl.velocity = Vector3(flat.x, 0.0, flat.y) * target_mph * MPH
 	sticks._cruise_mph = target_mph
 	sticks._hovering = false
+	fl.keep_hit_log = true
 	await _fly()
+	var row := "Hits (part, ft/s into the rock, how deep, the surface facing up 1 / sideways 0, his speed):"
+	for h in fl.hit_log.slice(0, 14):
+		var lp: Vector2 = leg._to_leg(h.at.x, h.at.z)
+		row += "\n  %s %.0f ft/s, %.2f ft deep, facing %.2f, %.0f mph, rock check there %.1f ft; at %.0f ft up, %.0f ft along, %.0f ft across; %s" % [h.part, h.fps, h.depth, h.facing_up, h.mph, leg.distance_ft(h.at), h.at.y, lp.y, lp.x, h.what]
+	_note(row)
 	var file := FileAccess.open("res://tests/pilot_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()

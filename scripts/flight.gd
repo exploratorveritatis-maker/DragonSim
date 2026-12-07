@@ -918,6 +918,7 @@ func _process(delta: float) -> void:
 	if not flying:
 		return
 	delta = minf(delta, 0.05)  # a long hitch shouldn't fling him
+	hit_age += delta
 	if fallen:
 		_while_fallen()
 		return
@@ -1653,6 +1654,9 @@ var _placed_at_ft := Vector3.ZERO   # where he was when the model was last place
 var last_hit_part := ""             # the last part that hit something ("L wingtip", "head" ...)
 var last_hit_fps := 0.0             # how fast it hit, straight into the surface
 var hit_count := 0                  # how many hits so far (for tests and displays)
+var hit_age := 99.0                 # seconds since the last hit (for the display)
+var keep_hit_log := false           # (tests) keep every hit in hit_log
+var hit_log: Array = []
 
 
 func _find_parts() -> void:
@@ -1874,6 +1878,13 @@ func _hit_parts(f: Frame) -> bool:
 		hit_count += 1
 		last_hit_part = (part.side + " " if part.side != "" else "") + kind
 		last_hit_fps = into
+		hit_age = 0.0
+		if keep_hit_log:
+			var what := ""
+			if not _last_touched.is_empty():
+				var obj = instance_from_id(_last_touched.collider_id)
+				what = "%s (%s) touched at %s" % [obj.name if obj else "?", obj.get_parent().name if obj and obj.get_parent() else "?", _last_touched.point / FT]
+			hit_log.append({"part": last_hit_part, "fps": into, "depth": push.length(), "facing_up": n.y, "at": p, "mph": velocity.length() / MPH, "what": what})
 		var crash_at := _part_value(kind, head_crash_fps, hand_crash_fps, foot_crash_fps, wingtip_crash_fps)
 		if into > crash_at:
 			last_touchdown_fps = into
@@ -1930,6 +1941,7 @@ func _spot_push(space: PhysicsDirectSpaceState3D, has_field: bool, has_obstacles
 	return push
 
 
+var _last_touched := {}   # (tests) what the last marker touched
 var _hit_ball := SphereShape3D.new()
 var _hit_query := PhysicsShapeQueryParameters3D.new()
 
@@ -1948,6 +1960,7 @@ func _drawn_rock_push(space: PhysicsDirectSpaceState3D, p: Vector3, radius: floa
 		return Vector3.ZERO
 	var n: Vector3 = info.normal
 	var touch: Vector3 = info.point / FT
+	_last_touched = info
 	var depth := radius - (p - touch).dot(n)
 	if depth <= 0.0:
 		return Vector3.ZERO

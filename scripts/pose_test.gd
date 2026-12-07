@@ -397,7 +397,17 @@ func _update_hud() -> void:
 	hud.text = "Heading %03d   Airspeed %d mph (%+.1f mph/s)   Ground %d mph   Height %d ft   Climb %+d ft/s   Nose vs path %+d deg   Lean %+d deg   Pitch %+d deg   %s%s" % [
 		int(flight.heading_deg), int(round((shown - flight.wind_ft).length() / 1.46667)), flight.speed_change_mph_s, int(round(Vector2(shown.x, shown.z).length() / 1.46667)), int(flight.position_ft.y - flight.ground_here_ft - flight.hips_above_ground_ft),
 		int(round(shown.y)), int(flight.angle_of_attack), int(flight.lean_deg), int(flight.pitch_deg), state,
-		_stall_note(v) + _touchdown_note()]
+		_stall_note(v) + _touchdown_note() + _hit_note()]
+
+
+## What just hit the rock (for two seconds), so you can see which part it
+## was and how hard.
+func _hit_note() -> String:
+	if flight.fallen and flight.last_landing == "crash":
+		return "\nCRASHED: %s hit at %d ft/s" % [flight.last_hit_part, int(flight.last_hit_fps)]
+	if flight.hit_age > 2.0:
+		return ""
+	return "\nHIT: %s at %d ft/s" % [flight.last_hit_part, int(flight.last_hit_fps)]
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
