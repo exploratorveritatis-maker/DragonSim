@@ -1377,8 +1377,12 @@ func _steering(f: Frame) -> Vector2:
 	# it. While steering, the air's steadying works relative to that turn
 	# instead of fighting it.
 	_turn_ref = Vector3.ZERO
-	if f.holding and absf(lean_deg) < 80.0:
-		var omega := clampf(G * tan(deg_to_rad(lean_deg)) / maxf(f.speed, 15.0), -2.0, 2.0) * steer_coordination
+	# (The direct stick layouts get it too, through the steadying tail: his
+	# tail swings him round with the turn his bank makes, so banking turns
+	# him instead of the air fighting it - see Steadying Tail.)
+	var coord := steer_coordination if f.holding else (clampf(steadying_tail, 0.0, 1.0) * steer_coordination if pen.direct_steer and not on_ground and _hang < 0.5 else 0.0)
+	if coord > 0.0 and absf(lean_deg) < 80.0:
+		var omega := clampf(G * tan(deg_to_rad(lean_deg)) / maxf(f.speed, 15.0), -2.0, 2.0) * coord
 		var spin_world := Vector3.UP * -omega
 		_turn_ref = Vector3(spin_world.dot(f.body_right), spin_world.dot(f.body_up), 0.0)
 	if f.holding:

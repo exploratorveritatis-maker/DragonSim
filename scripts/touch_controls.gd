@@ -136,6 +136,13 @@ var editing := false:
 ## travel is spent on gentle rolling (fine control), with the fast roll only
 ## near the edge. (At 2: half way out rolls at a quarter of the full rate.)
 @export_range(1.0, 4.0, 0.1) var roll_curve: float = 2.0
+## Wings and tail: with the roll let go (left stick centred sideways), he
+## rolls himself back to wings-level ...
+@export var level_when_released: bool = true
+## ... this firmly (1 = as hard as a full roll; lower = he drifts back more
+## gently). (How far ahead he judges it, and how far off level counts as
+## "full", are the Level Out settings.)
+@export_range(0.05, 1.0, 0.05) var level_strength: float = 0.5
 ## Wings and tail: how much the wing on the side you roll toward also folds
 ## (0 = it doesn't; 1 = fully at full push - a much faster, harder roll).
 @export_range(0.0, 1.0, 0.05) var roll_fold_share: float = 0.2
@@ -641,6 +648,11 @@ func _direct_layout(l: Vector2, r: Vector2, nose_up: float, delta: float) -> Vec
 		pen.direct_wings = false
 		pitch = nose_up
 		roll = _roll_shape(l.x)
+		if level_when_released and absf(l.x) < 0.01:
+			# Roll let go: he rolls himself back to wings-level (judged a
+			# moment ahead, so he doesn't swing past it - see Level Out).
+			var ahead: float = flight.lean_deg + rad_to_deg(flight.spin.z) * level_out_lookahead
+			roll = clampf(-ahead / level_out_full_bank_degrees, -1.0, 1.0) * level_strength
 		# Right stick = his wings and tail: up tucks both, down flares both
 		# (the brake); sideways swings him with his tail (the rudder) and
 		# turns his head that way. Down and to a side also flares that

@@ -19,16 +19,16 @@ func _ready() -> void:
 	fl = game.flight
 	sticks = game.sticks
 	game.wind.enabled = false
-	# Wings and tail: each stick move, held 1.5 s from 50 mph level.
-	sticks.stick_layout = 1
+	# One stick per wing: the moves it should make, each held 1.5 s.
+	sticks.stick_layout = 2
 	var moves: Array = [
-		["left stick 60% right (roll)", Vector2(0.6, 0), Vector2.ZERO],
-		["left stick full right (roll)", Vector2(1.0, 0), Vector2.ZERO],
-		["left stick pulled down (nose up)", Vector2(0, -0.6), Vector2.ZERO],
-		["right stick right (rudder)", Vector2.ZERO, Vector2(0.8, 0)],
-		["right stick up (tuck both)", Vector2.ZERO, Vector2(0, 0.8)],
-		["right stick down and right (pivot)", Vector2.ZERO, Vector2(0.7, -0.7)],
-		["roll right and pull (a banked turn)", Vector2(0.6, -0.4), Vector2.ZERO],
+		["(Wings and tail) left stick 60% right, 3 s", Vector2(0.6, 0), Vector2.ZERO, true, false, 1],
+		["(Wings and tail) left stick 60% right and pulled, 3 s", Vector2(0.6, -0.4), Vector2.ZERO, true, false, 1],
+		["right stick out, left held centred (flare the right wing: pivot right?)", Vector2.ZERO, Vector2(0.9, 0), true, true],
+		["left stick out, right held centred (flare the left wing: pivot left?)", Vector2(-0.9, 0), Vector2.ZERO, true, true],
+		["right stick in (tuck the right wing: roll right)", Vector2.ZERO, Vector2(-0.9, 0), true, true],
+		["roll right then both pulled (a banked turn)", Vector2(0, -0.8), Vector2(0, -0.2), true, true],
+		["left in + right out (both right)", Vector2(0.8, 0), Vector2(0.8, 0), true, true],
 	]
 	for mv in moves:
 		_start()
@@ -36,9 +36,10 @@ func _ready() -> void:
 		var v0: Vector3 = fl.velocity
 		var h0: float = fl.heading_deg
 		var y0: float = fl.position_ft.y
+		sticks.stick_layout = mv[5] if mv.size() > 5 else 2
 		var t := 0.0
-		while t < 1.5 and not fl.fallen:
-			_hold(mv[1], mv[2], mv[1] != Vector2.ZERO, mv[2] != Vector2.ZERO)
+		while t < (3.0 if mv.size() > 5 else 1.5) and not fl.fallen:
+			_hold(mv[1], mv[2], mv[3], mv[4])
 			await get_tree().process_frame
 			t += minf(get_process_delta_time(), 0.05)
 		lines.append("  %s: speed %.0f -> %.0f mph, height %+.0f ft, lean %+.0f deg, heading %+.0f deg, nose %+.0f deg" % [mv[0], v0.length() / MPH, fl.velocity.length() / MPH, fl.position_ft.y - y0, fl.lean_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0), fl.pitch_deg])
