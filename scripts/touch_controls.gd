@@ -107,12 +107,14 @@ var editing := false:
 ##   TILT STEERING - the left stick asks for a turn or climb and the game
 ##     banks and pitches him for it; the right stick is the accelerator (up)
 ##     and brake (down), sideways a gentle tail turn.
-##   WINGS AND TAIL - the left stick is his BODY: up and down tips his
-##     nose, sideways rolls him. The right stick is his WINGS AND TAIL: up
-##     tucks both wings (narrower, faster, sinks), down flares both (the
-##     brake); sideways swings him with his tail (the rudder) and turns his
-##     head that way, and down to a side also flares that wing (a pivot,
-##     a hairpin). Both sticks hard the same way sideways: a corkscrew.
+##   WINGS AND TAIL - the right stick is his WINGS: up tucks both
+##     (narrower, faster, sinks), down flares both (the brake); sideways
+##     rolls him, and down to a side flares just that wing (a pivot, a
+##     hairpin). The left stick is his TAIL and HEAD: up and down tips his
+##     nose (the tail as an elevator), sideways swings him (the tail as a
+##     rudder) and turns his head that way. Let go of the roll and he
+##     levels himself (Level When Released). Both sticks hard the same way
+##     sideways: a corkscrew.
 ##   ONE STICK PER WING - the left stick is his left wing, the right stick
 ##     his right wing. Up and down angles that wing (more or less lift: both
 ##     together pitch him, opposite ways roll him); in toward the middle
@@ -136,7 +138,7 @@ var editing := false:
 ## travel is spent on gentle rolling (fine control), with the fast roll only
 ## near the edge. (At 2: half way out rolls at a quarter of the full rate.)
 @export_range(1.0, 4.0, 0.1) var roll_curve: float = 2.0
-## Wings and tail: with the roll let go (left stick centred sideways), he
+## Wings and tail: with the roll let go (right stick centred sideways), he
 ## rolls himself back to wings-level ...
 @export var level_when_released: bool = true
 ## ... this firmly (1 = as hard as a full roll; lower = he drifts back more
@@ -146,7 +148,7 @@ var editing := false:
 ## Wings and tail: how much the wing on the side you roll toward also folds
 ## (0 = it doesn't; 1 = fully at full push - a much faster, harder roll).
 @export_range(0.0, 1.0, 0.05) var roll_fold_share: float = 0.2
-## Wings and tail: how far the right stick's rudder turns his head, in degrees.
+## Wings and tail: how far the left stick's rudder turns his head, in degrees.
 @export_range(0.0, 90.0, 1.0) var tail_head_turn_deg: float = 35.0
 
 ## The layouts' names, for the in-game button.
@@ -641,27 +643,26 @@ func _direct_layout(l: Vector2, r: Vector2, nose_up: float, delta: float) -> Vec
 	var roll := 0.0
 	pen.tail_yaw = 0.0
 	if stick_layout == 1:
-		# WINGS AND TAIL. Left stick = his body: up and down tips his nose,
-		# sideways rolls him (his wings twist against each other - gentled
-		# by Roll Sensitivity and Roll Curve - and the wing on that side
-		# folds a little near full push: Roll Fold Share).
+		# WINGS AND TAIL. Left stick = his tail and head: up and down tips
+		# his nose (the tail as an elevator), sideways swings him (the tail
+		# as a rudder) and turns his head that way.
 		pen.direct_wings = false
 		pitch = nose_up
-		roll = _roll_shape(l.x)
-		if level_when_released and absf(l.x) < 0.01:
+		pen.tail_yaw = l.x
+		pen.direct_head_yaw = -l.x * tail_head_turn_deg
+		# Right stick = his wings: up tucks both, down flares both (the
+		# brake). Sideways rolls him: the wings twist against each other
+		# (gentled by Roll Sensitivity and Roll Curve) and the wing on that
+		# side folds a little near full push (Roll Fold Share). Down and to
+		# a side flares that wing instead - a pivot, for hairpins.
+		var braking := r.y < -0.1
+		pen.pen_slide = Vector2(r.x if braking else r.x * roll_fold_share, r.y)
+		roll = 0.0 if braking else _roll_shape(r.x)
+		if level_when_released and absf(r.x) < 0.01:
 			# Roll let go: he rolls himself back to wings-level (judged a
 			# moment ahead, so he doesn't swing past it - see Level Out).
 			var ahead: float = flight.lean_deg + rad_to_deg(flight.spin.z) * level_out_lookahead
 			roll = clampf(-ahead / level_out_full_bank_degrees, -1.0, 1.0) * level_strength
-		# Right stick = his wings and tail: up tucks both, down flares both
-		# (the brake); sideways swings him with his tail (the rudder) and
-		# turns his head that way. Down and to a side also flares that
-		# wing - a pivot, for hairpins.
-		var braking := r.y < -0.1
-		var side := r.x if braking else l.x * roll_fold_share
-		pen.pen_slide = Vector2(side, r.y)
-		pen.tail_yaw = r.x
-		pen.direct_head_yaw = -r.x * tail_head_turn_deg
 	else:
 		# ONE STICK PER WING. Each stick: up/down angles that wing (its lift:
 		# nose_up's sign, so Invert Pitch works the same way), in tucks,

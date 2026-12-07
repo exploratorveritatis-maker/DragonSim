@@ -22,9 +22,9 @@ func _ready() -> void:
 	# One stick per wing: the moves it should make, each held 1.5 s.
 	sticks.stick_layout = 2
 	var moves: Array = [
-		["(Wings and tail) left stick 60% right, 3 s", Vector2(0.6, 0), Vector2.ZERO, true, false, 1],
-		["(Wings and tail) left stick full right, 3 s", Vector2(1.0, 0), Vector2.ZERO, true, false, 1],
-		["(Wings and tail) left stick 60% right and pulled, 3 s", Vector2(0.6, -0.4), Vector2.ZERO, true, false, 1],
+		["(Wings and tail) right stick 60% right (roll), 3 s", Vector2.ZERO, Vector2(0.6, 0), false, true, 1],
+		["(Wings and tail) left stick 60% right (rudder), 3 s", Vector2(0.6, 0), Vector2.ZERO, true, false, 1],
+		["(Wings and tail) right stick down and right (pivot), 3 s", Vector2.ZERO, Vector2(0.7, -0.7), false, true, 1],
 	]
 	var _unused: Array = [
 		["right stick out, left held centred (flare the right wing: pivot right?)", Vector2.ZERO, Vector2(0.9, 0), true, true],
