@@ -329,78 +329,74 @@ func _plan_features() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = leg_seed * 7 + 3
 	_feats.clear()
+	# Each spire or fin's size, shape and place come only from its own
+	# settings and its own dice - never from how wide the canyon is. Every
+	# one rolls all its dice, in the same order, whether it's used or not, so
+	# changing the canyon's width doesn't reshuffle the others. The canyon's
+	# width only decides whether it fits (with Keep Open Ft clear on both
+	# sides - if not, it's left out, never shrunk) and how far to the side
+	# it may sit: its offset from the middle is a share of the spare room,
+	# so a wider canyon only makes the gaps beside it wider.
 	var z := 250.0
 	while z < leg_length_ft - 150.0:
 		z += feature_spacing_ft * rng.randf_range(0.5, 1.5)
+		var dice := PackedFloat32Array()
+		for k in 12:
+			dice.append(rng.randf())
 		var ln := _line(z)
 		var cx: float = ln[0]
 		var hw: float = ln[2]
 		var fl: float = ln[3]
 		var room := hw - keep_open_ft   # how far each side of the middle a feature may reach
-		if room < spire_radius_least_ft:
-			continue
-		var short := rng.randf() < short_share
-		var top := rim_ft - (rng.randf_range(short_below_least_ft, short_below_most_ft) if short else rng.randf_range(20.0, 140.0))
+		var short := dice[0] < short_share
+		var top := rim_ft - (lerpf(short_below_least_ft, short_below_most_ft, dice[1]) if short else lerpf(20.0, 140.0, dice[1]))
 		var dir := Vector2(_slope_dir(z))   # the canyon's way here (x, z)
 		var side_dir := Vector2(dir.y, -dir.x)
-		var pick := rng.randf()
+		var pick := dice[2]
+		var side_share := dice[3] * 2.0 - 1.0   # where across the spare room it sits (-1 .. 1)
 		var f := {}
 		if pick < spire_share:
-			var r := minf(rng.randf_range(spire_radius_least_ft, spire_radius_most_ft), room)
-			var off := rng.randf_range(-(room - r), room - r)
-			f = {"kind": 0, "c": Vector2(cx + off, z), "r": r, "top": top, "bottom": fl - 60.0}
+			var r := lerpf(spire_radius_least_ft, spire_radius_most_ft, dice[4])
+			if r > room:
+				continue
+			f = {"kind": 0, "c": Vector2(cx + side_share * (room - r), z), "r": r, "top": top, "bottom": fl - 60.0}
 			f["reach"] = r * 1.4 + 10.0
 		elif pick < spire_share + straight_fin_share:
 			# Which way it lies: along, across, or angled.
-			var which := rng.randf()
+			var which := dice[4]
 			var ang := 0.0
 			if which < fin_along_share:
-				ang = deg_to_rad(rng.randf_range(-10.0, 10.0))
+				ang = deg_to_rad(lerpf(-10.0, 10.0, dice[5]))
 			elif which < fin_along_share + fin_across_share:
-				ang = deg_to_rad(90.0 + rng.randf_range(-10.0, 10.0))
+				ang = deg_to_rad(90.0 + lerpf(-10.0, 10.0, dice[5]))
 			else:
-				ang = deg_to_rad(rng.randf_range(25.0, 55.0)) * (1.0 if rng.randf() < 0.5 else -1.0)
-			var th := rng.randf_range(fin_thickness_least_ft, fin_thickness_most_ft)
-			var length := rng.randf_range(fin_length_least_ft, fin_length_most_ft)
-			# (Its reach across the canyon must leave the gaps open.)
+				ang = deg_to_rad(lerpf(25.0, 55.0, dice[5])) * (1.0 if dice[6] < 0.5 else -1.0)
+			var th := lerpf(fin_thickness_least_ft, fin_thickness_most_ft, dice[7])
+			var length := lerpf(fin_length_least_ft, fin_length_most_ft, dice[8])
 			var axis := dir.rotated(ang)
-			var across := absf(axis.dot(side_dir))
-			if across > 0.01:
-				length = minf(length, (2.0 * room - th) / across)
-			if length < th * 2.0:
+			var half_across := absf(axis.dot(side_dir)) * length * 0.5 + th * 0.5
+			if half_across > room:
 				continue
-			var half_across := across * length * 0.5 + th * 0.5
-			var off := rng.randf_range(-(room - half_across), room - half_across) if room > half_across else 0.0
-			f = {"kind": 1, "c": Vector2(cx + off, z), "axis": axis, "half_len": length * 0.5, "half_th": th * 0.5, "top": top, "bottom": fl - 60.0, "tilt": rng.randf_range(-0.3, 0.3)}
+			f = {"kind": 1, "c": Vector2(cx + side_share * (room - half_across), z), "axis": axis, "half_len": length * 0.5, "half_th": th * 0.5, "top": top, "bottom": fl - 60.0, "tilt": lerpf(-0.3, 0.3, dice[9])}
 			f["reach"] = length * 0.5 + th + 10.0
 		else:
 			# A curved shard: part of a ring, its middle facing a random way.
-			var R := rng.randf_range(curve_radius_least_ft, curve_radius_most_ft)
-			var span := deg_to_rad(rng.randf_range(curve_span_least_deg, curve_span_most_deg))
-			var th := rng.randf_range(fin_thickness_least_ft, fin_thickness_most_ft)
-			var mid_ang := rng.randf() * TAU
-			# (Its extent: the chord's ends and its middle point.)
-			var c := Vector2.ZERO
-			var pts := [Vector2.from_angle(mid_ang - span * 0.5) * R, Vector2.from_angle(mid_ang) * R, Vector2.from_angle(mid_ang + span * 0.5) * R]
+			var R := lerpf(curve_radius_least_ft, curve_radius_most_ft, dice[4])
+			var span := deg_to_rad(lerpf(curve_span_least_deg, curve_span_most_deg, dice[5]))
+			var th := lerpf(fin_thickness_least_ft, fin_thickness_most_ft, dice[7])
+			var mid_ang := dice[8] * TAU
+			# (How far it reaches across the canyon: its two ends and its middle.)
 			var lo := INF
 			var hi := -INF
-			for q in pts:
+			for q in [Vector2.from_angle(mid_ang - span * 0.5) * R, Vector2.from_angle(mid_ang) * R, Vector2.from_angle(mid_ang + span * 0.5) * R]:
 				lo = minf(lo, (q as Vector2).dot(side_dir))
 				hi = maxf(hi, (q as Vector2).dot(side_dir))
 			var half_across := (hi - lo) * 0.5 + th * 0.5
 			if half_across > room:
-				# Too wide for here: shrink it to fit.
-				var k := (room - th * 0.5) / maxf((hi - lo) * 0.5, 1.0)
-				if k < 0.3:
-					continue
-				R *= k
-				lo *= k
-				hi *= k
-				half_across = (hi - lo) * 0.5 + th * 0.5
+				continue
 			var mid_across := (hi + lo) * 0.5
-			var off := rng.randf_range(-(room - half_across), room - half_across) if room > half_across else 0.0
-			# Place the ring's centre so the shard's middle across sits at "off".
-			c = Vector2(cx + off, z) - side_dir * mid_across
+			# (The ring's centre, placed so the shard's middle across sits there.)
+			var c := Vector2(cx + side_share * (room - half_across), z) - side_dir * mid_across
 			f = {"kind": 2, "c": c, "R": R, "mid": mid_ang, "half_span": span * 0.5, "half_th": th * 0.5, "top": top, "bottom": fl - 60.0}
 			f["reach"] = R + th + 10.0
 		_feats.append(f)

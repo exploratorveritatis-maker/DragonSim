@@ -21,6 +21,56 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	while leg._task >= 0:
 		await get_tree().process_frame
+	var lines: Array[String] = []
+	# The canyon at its old width and its new one (re-planned, not re-drawn).
+	for widths in [[65.0, 170.0], [78.0, 204.0]]:
+		leg.slot_half_width_ft = widths[0]
+		leg.basin_half_width_ft = widths[1]
+		leg._feat_cells = {}
+		leg._plan_canyon()
+		leg._plan_features()
+		lines.append("--- Slots %.0f ft, basins %.0f ft across:" % [widths[0] * 2.0, widths[1] * 2.0])
+		lines.append_array(_measure())
+	var file := FileAccess.open("res://tests/passage_report.txt", FileAccess.WRITE)
+	file.store_string("\n".join(lines))
+	file.close()
+	get_tree().quit()
+
+
+## How far along (cells) a way can get from the start with at least this
+## much room, moving cell to cell (sideways, up, down, forward, back).
+func _reach(clear: PackedFloat32Array, nx: int, ny: int, nz: int, need: float) -> int:
+	var seen := PackedByteArray()
+	seen.resize(clear.size())
+	var todo := PackedInt32Array()
+	for iy in ny:
+		for ix in nx:
+			var i := (2 * ny + iy) * nx + ix
+			if clear[i] >= need:
+				seen[i] = 1
+				todo.append(i)
+	var far := 0
+	var head := 0
+	while head < todo.size():
+		var i := todo[head]
+		head += 1
+		var ix := i % nx
+		var iy := (i / nx) % ny
+		var iz := i / (nx * ny)
+		far = maxi(far, iz)
+		for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]:
+			var jx: int = ix + d[0]
+			var jy: int = iy + d[1]
+			var jz: int = iz + d[2]
+			if jx < 0 or jy < 0 or jz < 0 or jx >= nx or jy >= ny or jz >= nz:
+				continue
+			var j := (jz * ny + jy) * nx + jx
+			if seen[j] == 0 and clear[j] >= need:
+				seen[j] = 1
+				todo.append(j)
+	return far
+
+func _measure() -> Array[String]:
 	var L: float = leg.leg_length_ft
 	var y0 := 160.0
 	var y1: float = leg.rim_ft - 20.0
@@ -72,41 +122,4 @@ func _ready() -> void:
 		wide = maxf(wide, ln2[2] * 2.0)
 		zz += 10.0
 	lines.append("Canyon width (wall to wall, before the rough walls): %.0f to %.0f ft; %d spires and fins" % [narrow, wide, leg._feats.size()])
-	var file := FileAccess.open("res://tests/passage_report.txt", FileAccess.WRITE)
-	file.store_string("\n".join(lines))
-	file.close()
-	get_tree().quit()
-
-
-## How far along (cells) a way can get from the start with at least this
-## much room, moving cell to cell (sideways, up, down, forward, back).
-func _reach(clear: PackedFloat32Array, nx: int, ny: int, nz: int, need: float) -> int:
-	var seen := PackedByteArray()
-	seen.resize(clear.size())
-	var todo := PackedInt32Array()
-	for iy in ny:
-		for ix in nx:
-			var i := (2 * ny + iy) * nx + ix
-			if clear[i] >= need:
-				seen[i] = 1
-				todo.append(i)
-	var far := 0
-	var head := 0
-	while head < todo.size():
-		var i := todo[head]
-		head += 1
-		var ix := i % nx
-		var iy := (i / nx) % ny
-		var iz := i / (nx * ny)
-		far = maxi(far, iz)
-		for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]:
-			var jx: int = ix + d[0]
-			var jy: int = iy + d[1]
-			var jz: int = iz + d[2]
-			if jx < 0 or jy < 0 or jz < 0 or jx >= nx or jy >= ny or jz >= nz:
-				continue
-			var j := (jz * ny + jy) * nx + jx
-			if seen[j] == 0 and clear[j] >= need:
-				seen[j] = 1
-				todo.append(j)
-	return far
+	return lines
