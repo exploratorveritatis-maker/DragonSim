@@ -501,6 +501,53 @@ var flying := true
 ## about 4 ft). The lean is measured across this.
 @export_range(0.5, 20.0, 0.25) var slope_stance_half_width_ft: float = 4.0
 
+@export_group("Hitting things (body parts)")
+## He doesn't bump into things as one ball: markers ride on his bones - his
+## snout and skull (head), each wing's wrist (hand), each wingtip, and each
+## foot - and each one can clip the land, a spire, a cliff, an island or an
+## arch on its own. What happens depends on which part hit and how hard it
+## was moving straight into the surface (feet per second; a glancing scrape
+## has little of that even at full speed):
+##   - Every hit pushes the part back out and stops some of his motion into
+##     the surface (Stop below) - a heavy part (head) stops all of it, a
+##     light one (wingtip) only a little: the rest twists his whole body
+##     round the hit (Hit Twist) and scrapes speed off along the surface.
+##   - The part flinches: a wing is knocked back toward folded (which also
+##     changes its lift, so he rolls), the head snaps away (see the rig's
+##     Knocks settings).
+##   - Into the surface faster than that part's Crash Fps: he crashes and
+##     falls limp.
+## (Feet touching ground they can stand on is landing, handled by the
+## Ground settings; on his feet, nothing touching the ground under him
+## counts.)
+## How big each marker is, in feet (its radius): head, hand, foot, wingtip.
+@export_range(0.25, 10.0, 0.25) var head_hit_radius_ft: float = 2.0
+@export_range(0.25, 10.0, 0.25) var hand_hit_radius_ft: float = 1.25
+@export_range(0.25, 10.0, 0.25) var foot_hit_radius_ft: float = 1.25
+@export_range(0.25, 10.0, 0.25) var wingtip_hit_radius_ft: float = 1.0
+## How fast straight into a surface each part can hit without crashing
+## (feet per second; 30 fps is about 20 mph). The head is the most fragile;
+## a wingtip mostly folds out of the way.
+@export_range(5.0, 300.0, 1.0) var head_crash_fps: float = 30.0
+@export_range(5.0, 300.0, 1.0) var hand_crash_fps: float = 45.0
+@export_range(5.0, 300.0, 1.0) var foot_crash_fps: float = 50.0
+@export_range(5.0, 300.0, 1.0) var wingtip_crash_fps: float = 70.0
+## STOP: how much of his motion into the surface a hit by each part stops
+## (1 = all of it, as if his whole body hit; 0.15 = a wingtip only slows
+## him a little, and mostly twists him and bends back itself).
+@export_range(0.0, 1.0, 0.05) var head_hit_stop: float = 1.0
+@export_range(0.0, 1.0, 0.05) var hand_hit_stop: float = 0.35
+@export_range(0.0, 1.0, 0.05) var foot_hit_stop: float = 0.6
+@export_range(0.0, 1.0, 0.05) var wingtip_hit_stop: float = 0.15
+## How hard a hit off his middle twists his whole body (turning speed, in
+## radians per second, for each foot of reach times each foot per second
+## into the surface). With 0.004, a wingtip 20 ft out hitting at 30 fps
+## spins him at about 2.4 radians (140 degrees) per second.
+@export_range(0.0, 0.05, 0.0005) var hit_twist: float = 0.004
+## How much speed along the surface a hit scrapes off, for each foot per
+## second into it (1 = as much as the hit's force; the surface grabs).
+@export_range(0.0, 3.0, 0.05) var hit_scrape: float = 0.5
+
 @export_group("Boosts (for the boost speed lines)")
 ## Two kinds of free speed are tracked, so the speed lines can show them:
 ##   - DIVE BOOST: airspeed he gained while descending (gravity's gift), less
@@ -549,12 +596,6 @@ var flying := true
 ## much of the bounce is smoothed away right at the ground (1 = all of it),
 ## fading to none at Ground Effect Height. (See Beat Bounce.)
 @export_range(0.0, 1.0, 0.05) var ground_effect_steadies_beat: float = 0.8
-## Sky obstacles (floating islands, arches): how wide he is for bumping into
-## them (feet, from his middle) ...
-@export_range(1.0, 60.0, 0.5) var obstacle_radius_ft: float = 10.0
-## ... and how fast into one (feet per second, straight at its surface) is a
-## crash rather than a bump.
-@export_range(5.0, 200.0, 1.0) var obstacle_crash_fps: float = 35.0
 ## Beside a wall or cliff face (within Ground Effect Height of it), how much
 ## of the ground's effect he gets (0.5 = half as much as right above the
 ## ground).
@@ -1540,9 +1581,9 @@ func _move(f: Frame) -> bool:
 	# Back to his speed over the ground: the air he's in is moving.
 	velocity += wind_ft
 	position_ft += velocity * delta
-	# Sky obstacles (floating islands, arches): bumping into one pushes him
-	# back out and stops his motion into it; hitting one hard is a crash.
-	if not _hit_obstacles():
+	# His body parts hitting things (see the "Hitting things" settings): each
+	# pushes back out, slows and twists him; hitting hard is a crash.
+	if not _hit_parts(f):
 		return false
 	# The ground (the terrain's surface under him, or flat ground).
 	var ground_before := ground_here_ft   # (the ground under him last frame)
@@ -1572,28 +1613,149 @@ func _move(f: Frame) -> bool:
 	return true
 
 
-## Bumps him out of any sky obstacle he's flown into (see the land's
-## obstacles). Into one faster than Obstacle Crash Fps is a crash: he falls.
-## Returns false if he crashed.
-func _hit_obstacles() -> bool:
-	if terrain == null or not ("obstacles" in terrain) or terrain.obstacles.is_empty():
+## The markers on his bones (see the "Hitting things" settings), found once
+## from the skeleton: [{bone, kind, side}].
+var _parts: Array = []
+var _placed_at_ft := Vector3.ZERO   # where he was when the model was last placed
+var last_hit_part := ""             # the last part that hit something ("L wingtip", "head" ...)
+var last_hit_fps := 0.0             # how fast it hit, straight into the surface
+var hit_count := 0                  # how many hits so far (for tests and displays)
+
+
+func _find_parts() -> void:
+	_parts.clear()
+	var sk: Skeleton3D = rig.skeleton
+	var add := func(stem: String, kind: String, side: String) -> void:
+		var b: int = rig._bone_named(stem)
+		if b >= 0:
+			_parts.append({"bone": b, "kind": kind, "side": side})
+	# Head: the snout (between the nostrils) and the skull.
+	add.call("l_nose", "head", "")
+	add.call("head", "head", "")
+	for side: String in ["L", "R"]:
+		var s: String = side.to_lower()
+		add.call(s + "_hand", "hand", side)
+		# (A foot's toe tip; the ankle if the model has no toe.)
+		if rig._bone_named(s + "_toeB") >= 0:
+			add.call(s + "_toeB", "foot", side)
+		else:
+			add.call(s + "_ankle", "foot", side)
+		# The wingtip: the wing's bone furthest from its shoulder in the
+		# model's rest pose.
+		var root: int = rig._bone_named(s + "_shoulder")
+		if root < 0:
+			continue
+		var from := sk.get_bone_global_rest(root).origin
+		var tip := -1
+		var far := 0.0
+		for b in rig.group_bones.get("wing_" + side, []):
+			var d: float = sk.get_bone_global_rest(b).origin.distance_to(from)
+			if d > far:
+				far = d
+				tip = b
+		if tip >= 0:
+			_parts.append({"bone": tip, "kind": "wingtip", "side": side})
+
+
+## Each marker against the land (and spires, cliffs) and the sky obstacles:
+## pushes the part back out, stops some of his motion into the surface,
+## scrapes speed off along it, twists his body round the hit, and knocks
+## the part (see the "Hitting things" settings). Returns false if a hit was
+## a crash (he falls).
+func _hit_parts(f: Frame) -> bool:
+	if terrain == null or rig == null or rig.skeleton == null:
 		return true
-	var push: Vector3 = terrain.obstacle_push(position_ft, obstacle_radius_ft)
-	if push == Vector3.ZERO:
-		return true
-	position_ft += push
-	var n := push.normalized()
-	var into := -velocity.dot(n)
-	if into > 0.0:
-		velocity += n * into
-	# (Coming down onto the top is landing, which the ground handles.)
-	if into > obstacle_crash_fps and n.y < 0.7:
-		last_touchdown_fps = into
-		last_landing = "crash"
-		touchdown_age = 0.0
-		_fall()
-		return false
+	if _parts.is_empty():
+		_find_parts()
+	var sk_t: Transform3D = rig.skeleton.global_transform
+	# (The model was placed last frame; he's moved since.)
+	var shift := position_ft - _placed_at_ft
+	var turning := f.body_right * spin.x + f.body_up * spin.y + f.body_fwd * spin.z
+	var has_land: bool = terrain.has_terrain()
+	# Where each marker is; and whether any sky obstacle is near enough to
+	# reach at all (one check for his whole body, so the markers usually
+	# don't each look through every obstacle).
+	var spots: Array[Vector3] = []
+	var reach_most := 0.0
+	for part in _parts:
+		var at: Vector3 = (sk_t * rig.skeleton.get_bone_global_pose(part.bone).origin) / FT + shift
+		spots.append(at)
+		reach_most = maxf(reach_most, at.distance_to(position_ft))
+	var has_obstacles: bool = "obstacles" in terrain and not terrain.obstacles.is_empty() \
+			and terrain.obstacle_push(position_ft, reach_most + 10.0) != Vector3.ZERO
+	var shift0 := shift
+	for i in _parts.size():
+		var part: Dictionary = _parts[i]
+		var kind: String = part.kind
+		# (Plus however far the hits before it have pushed him.)
+		var p: Vector3 = spots[i] + (shift - shift0)
+		var radius := _part_value(kind, head_hit_radius_ft, hand_hit_radius_ft, foot_hit_radius_ft, wingtip_hit_radius_ft)
+		var push := Vector3.ZERO
+		if has_obstacles:
+			push = terrain.obstacle_push(p, radius)
+			# (An island's or arch's top is ground too: see below.)
+			if push.normalized().y > 0.7 and (kind == "foot" or on_ground):
+				push = Vector3.ZERO
+		if has_land:
+			var h: float = terrain.height_ft_at(p)
+			if p.y < h + radius:
+				var ln: Vector3 = terrain.normal_at(p)
+				# (Feet on ground they can stand on is landing; on his feet,
+				# nothing touching the ground under him counts.)
+				if not (ln.y > 0.7 and (kind == "foot" or on_ground)):
+					# (How deep, measured square to the surface.)
+					var depth := (h + radius - p.y) * maxf(ln.y, 0.05)
+					if depth > push.length():
+						push = ln * depth
+		if push == Vector3.ZERO:
+			continue
+		var n := push.normalized()
+		var stop := _part_value(kind, head_hit_stop, hand_hit_stop, foot_hit_stop, wingtip_hit_stop)
+		# The part is pushed back out: his whole body moves with a heavy part;
+		# a light one mostly bends back itself (the knock below).
+		var moved := push * stop
+		position_ft += moved
+		shift += moved
+		var reach := p - position_ft
+		var part_vel := velocity + turning.cross(reach)
+		var into := -part_vel.dot(n)
+		if into <= 0.0:
+			continue
+		hit_count += 1
+		last_hit_part = (part.side + " " if part.side != "" else "") + kind
+		last_hit_fps = into
+		var crash_at := _part_value(kind, head_crash_fps, hand_crash_fps, foot_crash_fps, wingtip_crash_fps)
+		if into > crash_at:
+			last_touchdown_fps = into
+			last_landing = "crash"
+			touchdown_age = 0.0
+			_fall()
+			return false
+		# Stops some of his motion into the surface ...
+		velocity += n * into * stop
+		# ... scrapes speed off along it ...
+		var along := part_vel - n * part_vel.dot(n)
+		var along_speed := along.length()
+		if along_speed > 0.01:
+			velocity -= along / along_speed * minf(along_speed, into * hit_scrape)
+		# ... and twists him round the hit.
+		var twist := reach.cross(n * into) * hit_twist
+		spin += Vector3(twist.dot(f.body_right), twist.dot(f.body_up), twist.dot(f.body_fwd))
+		# The part itself flinches.
+		rig.knock(kind, part.side, into / crash_at, n)
 	return true
+
+
+## One of four settings, by body part.
+func _part_value(kind: String, head: float, hand: float, foot: float, wingtip: float) -> float:
+	match kind:
+		"head":
+			return head
+		"hand":
+			return hand
+		"foot":
+			return foot
+	return wingtip
 
 
 ## Just come down onto his feet: how hard he hit, and which way he faces.
@@ -2109,6 +2271,7 @@ func _place() -> void:
 	# physics point is that much above where his feet would touch, so that's
 	# the height it's held at on the ground, and what "height above the
 	# ground" means in the air (his feet's clearance).
+	_placed_at_ft = position_ft
 	if rig.skeleton == null or fallen:
 		return
 	var lowest := 1e9
@@ -2126,3 +2289,4 @@ func _place() -> void:
 		position_ft.y -= lowest - ground_mid
 		t.origin = position_ft * FT + attitude * (_base_transform.origin - _pivot0)
 		rig.global_transform = t
+		_placed_at_ft = position_ft

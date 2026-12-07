@@ -359,6 +359,15 @@ const POSE_NAMES := [
 	"legs_brake", "neck_spear", "neck_brake", "breath_inhale", "breath_exhale", "jaw_open",
 ]
 
+@export_group("Knocks (body parts hitting things)")
+## When a wingtip or a wing's wrist ("hand") clips something, that wing is
+## knocked back toward folded, then opens again. When the head hits, it
+## snaps away from what it hit. (The flight sets these; see its "Hitting
+## things" settings.) How long a full knock takes to wear off (seconds) ...
+@export_range(0.05, 3.0, 0.05) var knock_recover_seconds: float = 0.6
+## ... and how far a full knock snaps the head, in degrees.
+@export_range(0.0, 90.0, 1.0) var head_knock_deg: float = 35.0
+
 const MODEL_PATH := "res://models/dragon_mount.glb"
 
 var skeleton: Skeleton3D
@@ -419,6 +428,11 @@ var _dive := 0.0
 var _swing := 0.0
 var _look_yaw := 0.0
 var _look_pitch := 0.0
+# Knocks (see knock()): how far each wing is knocked toward folded (0..1),
+# and how far the head is snapped (degrees: x = toward his left, y = up).
+var _knock_l := 0.0
+var _knock_r := 0.0
+var _knock_head := Vector2.ZERO
 
 # Body directions in skeleton space, measured from the rest pose.
 var _fwd := Vector3.FORWARD
@@ -800,6 +814,32 @@ func _process(delta: float) -> void:
 	_apply_look()
 
 
+## A body part hit something (called by the flight). kind: "wingtip",
+## "hand" (a wing's wrist), "head" or "foot"; side: "L" or "R" (wings and
+## feet); amount: 0..1, how hard (1 = as hard as can be shrugged off);
+## away: the world direction the hit pushed it (away from what it hit).
+## A wing is knocked back toward folded; the head snaps away. (Feet show
+## nothing of their own: the jolt to his whole body is the flight's.)
+func knock(kind: String, side: String, amount: float, away: Vector3) -> void:
+	amount = clampf(amount, 0.0, 1.0)
+	match kind:
+		"wingtip", "hand":
+			if side == "L":
+				_knock_l = maxf(_knock_l, amount)
+			else:
+				_knock_r = maxf(_knock_r, amount)
+		"head":
+			if skeleton == null:
+				return
+			# (The push in his own directions: sideways turns the head, up
+			# or down tips it.)
+			var local := (skeleton.global_transform.basis.inverse() * away).normalized()
+			var left := _up.cross(_fwd).normalized()
+			var snap := Vector2(local.dot(left), local.dot(_up)) * head_knock_deg * amount
+			if snap.length() > _knock_head.length():
+				_knock_head = snap
+
+
 ## How close the nearest part of either wing (shoulder area skipped) is to the
 ## middle line of his back, in feet. The wings would meet at 0.
 func _wing_gap_ft() -> float:
@@ -819,10 +859,16 @@ func _wing_gap_ft() -> float:
 
 func _update_smoothing(delta: float) -> void:
 	var kw := 1.0 - exp(-wing_follow_speed * delta)
-	_wing_l = lerpf(_wing_l, clampf(wing_left, -1.0, 1.0), kw)
-	_wing_r = lerpf(_wing_r, clampf(wing_right, -1.0, 1.0), kw)
-	_ext_l = lerpf(_ext_l, clampf(wing_extend_left, 0.0, 1.0), kw)
-	_ext_r = lerpf(_ext_r, clampf(wing_extend_right, 0.0, 1.0), kw)
+	# (A knocked wing is pushed toward folded - and not reaching out - by how
+	# hard it was knocked, wearing off over Knock Recover Seconds.)
+	var wear := delta / maxf(knock_recover_seconds, 0.01)
+	_knock_l = move_toward(_knock_l, 0.0, wear)
+	_knock_r = move_toward(_knock_r, 0.0, wear)
+	_knock_head = _knock_head.move_toward(Vector2.ZERO, head_knock_deg * wear)
+	_wing_l = lerpf(_wing_l, lerpf(clampf(wing_left, -1.0, 1.0), 1.0, _knock_l), kw)
+	_wing_r = lerpf(_wing_r, lerpf(clampf(wing_right, -1.0, 1.0), 1.0, _knock_r), kw)
+	_ext_l = lerpf(_ext_l, clampf(wing_extend_left, 0.0, 1.0) * (1.0 - _knock_l), kw)
+	_ext_r = lerpf(_ext_r, clampf(wing_extend_right, 0.0, 1.0) * (1.0 - _knock_r), kw)
 	# Flapping: pressure at or above the flap start pressure gives full strokes.
 	var touching := flap_pressure >= flap_start_pressure and flap_pressure > 0.0
 	var ke := 1.0 - exp(-flap_engage_speed * delta)
@@ -1369,8 +1415,8 @@ func _apply_wing_steering() -> void:
 func _apply_look() -> void:
 	if _neck_bones.is_empty():
 		return
-	var yaw := deg_to_rad(_look_yaw)
-	var pitch := deg_to_rad(_look_pitch)
+	var yaw := deg_to_rad(_look_yaw + _knock_head.x)
+	var pitch := deg_to_rad(_look_pitch + _knock_head.y)
 	# Head bob: wings up = neck bends down, in step with the wingbeat. It fades
 	# out as flapping stops (_stroke goes to 0). This is kept separate from the
 	# look pitch so it can bend a different part of the neck and so the head
