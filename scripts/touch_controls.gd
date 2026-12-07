@@ -129,6 +129,17 @@ var editing := false:
 @export_range(10.0, 110.0, 1.0) var base_speed_mph: float = 50.0
 ## One stick per wing: hold only one stick and it moves both wings.
 @export var linked_wings: bool = true
+## How fast the sticks roll him, in the two new layouts: 1 = the wings'
+## full roll (about 85 degrees in a second and a half); lower = slower, so
+## you can stop at any lean you like.
+@export_range(0.05, 1.0, 0.05) var roll_sensitivity: float = 0.35
+## How the roll builds as you push: 1 = evenly; higher = more of the stick's
+## travel is spent on gentle rolling (fine control), with the fast roll only
+## near the edge. (At 2: half way out rolls at a quarter of the full rate.)
+@export_range(1.0, 4.0, 0.1) var roll_curve: float = 2.0
+## Wings and tail: how much the wing on the side you roll toward also folds
+## (0 = it doesn't; 1 = fully at full push - a much faster, harder roll).
+@export_range(0.0, 1.0, 0.05) var roll_fold_share: float = 0.2
 ## Wings and tail: how far the left stick turns his head, in degrees.
 @export_range(0.0, 90.0, 1.0) var tail_head_turn_deg: float = 35.0
 
@@ -628,7 +639,13 @@ func _direct_layout(l: Vector2, r: Vector2, nose_up: float, delta: float) -> Vec
 		# slide always had (up tucks, down flares, sideways folds that side's
 		# wing and reaches out the other, down to a side flares that wing).
 		pen.direct_wings = false
-		pen.pen_slide = r
+		# Sideways rolls him: his wings twist against each other (gentled by
+		# Roll Sensitivity and Roll Curve), and the wing on that side folds
+		# a little too (Roll Fold Share). Braking to a side, that wing flares
+		# at full strength instead - the pivot.
+		var side := r.x if r.y < -0.1 else r.x * roll_fold_share
+		pen.pen_slide = Vector2(side, r.y)
+		roll = _roll_shape(r.x) if r.y >= -0.1 else 0.0
 		# Left stick = the tail (nose up/down, and the rudder) and the head.
 		pitch = nose_up
 		pen.tail_yaw = l.x
@@ -656,8 +673,17 @@ func _direct_layout(l: Vector2, r: Vector2, nose_up: float, delta: float) -> Vec
 		pen.direct_wing_l = clampf(shape_l, -1.0, 1.0)
 		pen.direct_wing_r = clampf(shape_r, -1.0, 1.0)
 		pitch = (lift_l + lift_r) * 0.5
-		# (More lift on the left wing rolls him right.)
-		roll = (lift_l - lift_r) * 0.5
+		# (More lift on the left wing rolls him right - gentled by Roll
+		# Sensitivity and Roll Curve. A tucked wing rolls him too, so that
+		# side's shape is gentled the same way, unless both wings match.)
+		roll = _roll_shape((lift_l - lift_r) * 0.5)
+		var even := (shape_l + shape_r) * 0.5
+		var apart := (shape_r - shape_l) * 0.5
+		apart = _roll_shape(apart) if absf(apart) > 0.0 else 0.0
+		shape_l = even - apart
+		shape_r = even + apart
+		pen.direct_wing_l = clampf(shape_l, -1.0, 1.0)
+		pen.direct_wing_r = clampf(shape_r, -1.0, 1.0)
 	pen.direct_pitch = clampf(pitch, -1.0, 1.0)
 	pen.direct_roll = clampf(roll, -1.0, 1.0)
 	# His own flapping holds Base Speed Mph; flared wings brake him, and
@@ -693,6 +719,11 @@ func _direct_layout(l: Vector2, r: Vector2, nose_up: float, delta: float) -> Vec
 			else:
 				pen.pen_slide = Vector2(0.0, corkscrew_tuck)
 	return Vector2(pressure, beat_rate)
+
+
+## A roll input (-1..1) gentled by Roll Sensitivity and Roll Curve.
+func _roll_shape(v: float) -> float:
+	return signf(v) * pow(absf(v), roll_curve) * roll_sensitivity
 
 
 ## The accelerator (right stick up), and keeping speed when it's centered.

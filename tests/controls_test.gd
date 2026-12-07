@@ -19,34 +19,26 @@ func _ready() -> void:
 	fl = game.flight
 	sticks = game.sticks
 	game.wind.enabled = false
+	# Rolling: how far he leans after half a second, one second and a half.
 	for layout in [1, 2]:
 		sticks.stick_layout = layout
-		lines.append("--- %s:" % sticks.LAYOUT_NAMES[layout])
-		var moves: Array = [
-			["let go (base speed)", Vector2.ZERO, Vector2.ZERO, false, false, 6.0],
-			["left stick pulled down (nose up)", Vector2(0, -0.6), Vector2.ZERO, true, false, 1.5],
-			["right stick up (tuck both)", Vector2.ZERO, Vector2(0, 0.8), false, true, 3.0],
-			["right stick down (flare both)", Vector2.ZERO, Vector2(0, -1.0), false, true, 4.0],
-			["right stick right", Vector2.ZERO, Vector2(0.8, 0), false, true, 1.5],
-			["right stick down and right", Vector2.ZERO, Vector2(0.7, -0.7), false, true, 1.5],
-			["left stick right", Vector2(0.8, 0), Vector2.ZERO, true, false, 1.5],
-			["both sticks: left down, right up (opposite)", Vector2(0, -0.7), Vector2(0, 0.7), true, true, 1.5],
-		]
-		if layout == 2:
-			moves.append(["both sticks pulled down (both wings lift)", Vector2(0, -0.6), Vector2(0, -0.6), true, true, 1.5])
-			moves.append(["left stick right (left wing tucks)", Vector2(0.8, 0), Vector2.ZERO, true, true, 1.5])
-		for mv in moves:
+		for push in [0.3, 0.6, 1.0]:
 			_start()
 			await _wait(2.0)
-			var v0: Vector3 = fl.velocity
-			var h0: float = fl.heading_deg
-			var y0: float = fl.position_ft.y
 			var t := 0.0
-			while t < float(mv[5]) and not fl.fallen:
-				_hold(mv[1], mv[2], mv[3], mv[4])
+			var marks := ""
+			var next := 0.5
+			while t < 1.5 and not fl.fallen:
+				if layout == 1:
+					_hold(Vector2.ZERO, Vector2(push, 0), false, true)
+				else:
+					_hold(Vector2(0, -push), Vector2(0, push), true, true)
 				await get_tree().process_frame
 				t += minf(get_process_delta_time(), 0.05)
-			lines.append("  %s for %.1f s: speed %.0f -> %.0f mph, height %+.0f ft, lean %+.0f deg, heading %+.0f deg, nose %+.0f deg%s" % [mv[0], mv[5], v0.length() / MPH, fl.velocity.length() / MPH, fl.position_ft.y - y0, fl.lean_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0), fl.pitch_deg, "  (FELL)" if fl.fallen else ""])
+				if t >= next:
+					marks += " %.1f s: %+.0f deg," % [next, fl.lean_deg]
+					next += 0.5
+			lines.append("%s, roll stick %.0f%% out: lean after%s" % [sticks.LAYOUT_NAMES[layout], push * 100.0, marks])
 			sticks._left.let_go()
 			sticks._right.let_go()
 	var file := FileAccess.open("res://tests/controls_report.txt", FileAccess.WRITE)
@@ -68,6 +60,7 @@ func _start() -> void:
 	fl.position_ft = Vector3(0.0, 4000.0, 0.0)
 	fl.velocity = Vector3(0, 0, 1) * 50.0 * MPH
 	fl.attitude = Basis.IDENTITY
+	fl.spin = Vector3.ZERO
 
 
 func _hold(lv: Vector2, rv: Vector2, use_l: bool, use_r: bool) -> void:
