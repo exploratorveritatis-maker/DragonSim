@@ -128,6 +128,12 @@ const FEAT_CELL := 200.0
 ## ... up to this many times its speed.
 @export_range(1.0, 4.0, 0.1) var squeeze_most: float = 2.0
 
+@export_group("Standing")
+## Ground he can stand (and land) on has to face up at least this much: 1 =
+## dead flat only, 0.7 = slopes up to about 45 degrees, 0.5 = about 60.
+## Steeper rock is wall: brushing it is a bump, never a landing.
+@export_range(0.0, 1.0, 0.05) var standable_facing: float = 0.65
+
 @export_group("Mesh")
 ## The grid's cell size (feet). Smaller = finer rock, but slower to build
 ## and more triangles to draw.
@@ -593,19 +599,40 @@ func height_ft_at(pos_ft: Vector3) -> float:
 	var top := _column_top(l.x, l.y)
 	if pos_ft.y - top > 60.0:
 		return top
+	# Only ground he could STAND on counts (facing up at least as much as
+	# Standable Slope): a wall or a spire's side beside him, or a bulge of
+	# rough wall under him, is never "ground" - he'd land on the side of a
+	# cliff, then fall off it as if he'd crashed. (Touching those is the body
+	# markers' job: see the flight's Hitting Things settings.)
 	var y := pos_ft.y
 	var d := _sdf(l.x, y, l.y)
-	if d < 0.0:
-		# (Inside the rock: the surface just above.)
-		return y - d
-	for _k in 48:
-		if d < 0.3:
-			return y - d
-		y -= maxf(d, 0.75)
-		if y < top - 1000.0:
-			break
-		d = _sdf(l.x, y, l.y)
-	return minf(top, pos_ft.y)
+	if d >= 0.0:
+		for _k in 48:
+			if d < 0.3:
+				var surface := y - d
+				if _facing_up(l.x, surface, l.y) >= standable_facing:
+					return surface
+				break
+			y -= maxf(d, 0.75)
+			if y < top - 1000.0:
+				break
+			d = _sdf(l.x, y, l.y)
+	# Steep rock (or inside it): the ground is the canyon's floor here, or
+	# the top of a spire or fin he's over - whichever is below him.
+	var fi := clampf((minf(l.y, leg_length_ft) - Z0) / STEP, 0.0, float(_cx.size() - 1) - 0.001)
+	var floor_here := lerpf(_fl[int(fi)], _fl[int(fi) + 1], fi - int(fi))
+	return top if top <= pos_ft.y else floor_here
+
+
+## How much the rock's surface faces up at this point (leg space): 1 = flat
+## ground, 0 = a sheer wall, below 0 = an overhang's underside.
+func _facing_up(x: float, y: float, z: float) -> float:
+	var e := 1.5
+	var g := Vector3(
+		_sdf(x + e, y, z) - _sdf(x - e, y, z),
+		_sdf(x, y + e, z) - _sdf(x, y - e, z),
+		_sdf(x, y, z + e) - _sdf(x, y, z - e))
+	return g.normalized().y if g.length() > 0.0001 else 1.0
 
 
 func height_ft_quick(x_ft: float, z_ft: float) -> float:

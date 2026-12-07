@@ -403,8 +403,8 @@ func _update_hud() -> void:
 ## What just hit the rock (for two seconds), so you can see which part it
 ## was and how hard.
 func _hit_note() -> String:
-	if flight.fallen and flight.last_landing == "crash":
-		return "\nCRASHED: %s hit at %d ft/s" % [flight.last_hit_part, int(flight.last_hit_fps)]
+	if flight.fallen:
+		return "\nFELL: %s" % flight.fall_cause if flight.fall_cause != "" else ""
 	if flight.hit_age > 2.0:
 		return ""
 	return "\nHIT: %s at %d ft/s" % [flight.last_hit_part, int(flight.last_hit_fps)]

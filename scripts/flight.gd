@@ -849,6 +849,7 @@ func start_corkscrew(side: int) -> void:
 
 
 func restart() -> void:
+	fall_cause = ""
 	dive_boost_mph = 0.0
 	wind_boost_mph = 0.0
 	_wind_before_ok = false
@@ -1635,6 +1636,7 @@ func _move(f: Frame) -> bool:
 		var drop := ground_before - ground_here_ft
 		var cliff := drop > moved * tan(deg_to_rad(steepest_run_slope_deg)) + 0.05
 		if cliff and position_ft.y - floor_y >= ground_snap_ft:
+			fall_cause = "ran off a ledge"
 			_fall()
 			return false
 		on_ground = true
@@ -1655,6 +1657,7 @@ var last_hit_part := ""             # the last part that hit something ("L wingt
 var last_hit_fps := 0.0             # how fast it hit, straight into the surface
 var hit_count := 0                  # how many hits so far (for tests and displays)
 var hit_age := 99.0                 # seconds since the last hit (for the display)
+var fall_cause := ""                # why he last fell (for the display)
 var keep_hit_log := false           # (tests) keep every hit in hit_log
 var hit_log: Array = []
 
@@ -1889,6 +1892,7 @@ func _hit_parts(f: Frame) -> bool:
 		if into > crash_at:
 			last_touchdown_fps = into
 			last_landing = "crash"
+			fall_cause = "%s hit the rock at %d ft/s" % [last_hit_part, int(into)]
 			touchdown_age = 0.0
 			_fall()
 			return false
