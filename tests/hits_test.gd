@@ -13,6 +13,8 @@ extends Node
 const FT := 0.3048
 const MPH := 1.46667
 var lines: Array[String] = []
+## Just measure the markers (part 1) and stop.
+@export var only_sizes := false
 var game
 var fl
 var sticks
@@ -40,6 +42,8 @@ func _ready() -> void:
 	var ic: Vector2 = isl.center
 	_place(Vector3(ic.x, float(isl.top) + 800.0, ic.y), Vector2(1, 0), 40.0)
 	await _wait(0.5)
+	if fl._parts.is_empty():
+		fl._find_parts()
 	var half_span := 0.0
 	var names := ""
 	for part in fl._parts:
@@ -47,9 +51,15 @@ func _ready() -> void:
 		var right: Vector3 = fl.attitude * fl._fwd_flat.cross(Vector3.UP)
 		if part.kind == "wingtip":
 			half_span = maxf(half_span, absf((p - fl.position_ft).dot(right.normalized())))
-		names += " %s %s (%s)," % [part.side, part.kind, fl.rig.skeleton.get_bone_name(part.bone)]
+		var gaps := ""
+		for e in part.get("skin", []):
+			gaps += "%.1f " % fl._skin_point(e).distance_to(p)
+		names += " %s %s (%s; skin points this far from the bone: %s)," % [part.side, part.kind, fl.rig.skeleton.get_bone_name(part.bone), gaps]
 	_note("1. Markers:%s wingtips reach %.1f ft out to each side gliding" % [names, half_span])
 	_note("   (frames per second: %d)" % Engine.get_frames_per_second())
+	if only_sizes:
+		get_tree().quit()
+		return
 	# --- 2. Head-on into the island's side.
 	var iy: float = float(isl.top) - (float(isl.top) - float(isl.bottom)) * 0.3
 	var r_here: float = float(isl.radius) * lerpf(0.15, 1.0, (iy - float(isl.bottom)) / (float(isl.top) - float(isl.bottom)))

@@ -530,9 +530,24 @@ var flying := true
 ## (Feet touching ground they can stand on is landing, handled by the
 ## Ground settings; on his feet, nothing touching the ground under him
 ## counts.)
+## Hit the rock as it's DRAWN: each marker is checked against the land's and
+## obstacles' collision meshes (the same triangles you see), so if the
+## drawn rock doesn't touch him, he isn't hit. (Off: checked against the
+## land's height and the obstacles' shapes, as before - close, but the rock
+## you see can differ from them by a few feet.)
+@export var hit_the_drawn_rock := true
+## Put each marker ON his drawn skin: instead of a ball round a bone, it's
+## the few points of his mesh at that part that stick out furthest (the tip
+## of his snout, his wingtips, his toe tips ...), moved with his bones the
+## way his skin is. So the rock only hits him where it touches him as drawn.
+## (Off: balls round the bones, the sizes below.)
+@export var fit_markers_to_mesh := true
+## Put on his skin, each marker is a few points of his drawn mesh with just
+## this much thickness (feet): the rock has to touch his drawn skin.
+@export_range(0.05, 3.0, 0.05) var skin_hit_radius_ft: float = 0.25
 ## How big each marker is, in feet (its radius): head, hand, foot, wingtip.
 @export_range(0.25, 10.0, 0.25) var head_hit_radius_ft: float = 2.0
-@export_range(0.25, 10.0, 0.25) var hand_hit_radius_ft: float = 1.25
+@export_range(0.25, 10.0, 0.25) var hand_hit_radius_ft: float = 0.5
 @export_range(0.25, 10.0, 0.25) var foot_hit_radius_ft: float = 1.25
 @export_range(0.25, 10.0, 0.25) var wingtip_hit_radius_ft: float = 1.0
 ## How fast straight into a surface each part can hit without crashing
@@ -1673,6 +1688,105 @@ func _find_parts() -> void:
 				tip = b
 		if tip >= 0:
 			_parts.append({"bone": tip, "kind": "wingtip", "side": side})
+	if fit_markers_to_mesh:
+		_pick_skin_points()
+
+
+## Points on his drawn skin for each marker (see Fit Markers To Mesh): for
+## each body part, the few points of his mesh that belong most to that bone
+## and stick out furthest from his middle - the tip of his snout, the top
+## of his skull, the leading edge at each wrist, each wingtip, each toe tip.
+## Each frame they're moved with his bones exactly as his skin is, so the
+## markers sit ON his skin, not round a bone inside it. Stored in each part
+## as "skin": [[bind matrices..., weights..., the point], ...].
+func _pick_skin_points() -> void:
+	var sk: Skeleton3D = rig.skeleton
+	var middle: Vector3 = sk.get_bone_global_rest(0).origin
+	for mi in rig.find_children("*", "MeshInstance3D", true, false):
+		var m: MeshInstance3D = mi
+		if m.mesh == null or m.skin == null:
+			continue
+		var skin: Skin = m.skin
+		# Which skeleton bone each of the skin's binds moves with.
+		var bind_bone := PackedInt32Array()
+		for j in skin.get_bind_count():
+			var bb := skin.get_bind_bone(j)
+			if bb < 0:
+				bb = sk.find_bone(skin.get_bind_name(j))
+			bind_bone.append(bb)
+		for si in m.mesh.get_surface_count():
+			var arr: Array = m.mesh.surface_get_arrays(si)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+			if bones.is_empty() or verts.is_empty():
+				continue
+			var per := int(bones.size() / verts.size())
+			# (Which parts each skeleton bone is the marker bone of.)
+			var part_of := {}
+			for pi in _parts.size():
+				part_of[int(_parts[pi].bone)] = pi
+			for vi in verts.size():
+				# The part this point belongs at least half to, if any.
+				var pi := -1
+				var w_to := 0.0
+				for k in per:
+					var j := bones[vi * per + k]
+					if j < 0 or j >= bind_bone.size():
+						continue
+					var hit = part_of.get(bind_bone[j], -1)
+					if hit >= 0:
+						pi = hit
+						w_to += weights[vi * per + k]
+				if pi < 0 or w_to < 0.5:
+					continue
+				# (Where it sits in the rest pose, to judge how far out it is.)
+				var rest_at := Vector3.ZERO
+				var entry := {"v": verts[vi], "binds": PackedInt32Array(), "bw": PackedFloat32Array(), "skin": skin, "bone_of": bind_bone}
+				for k in per:
+					var j := bones[vi * per + k]
+					var w := weights[vi * per + k]
+					if w <= 0.0 or j < 0 or j >= bind_bone.size() or bind_bone[j] < 0:
+						continue
+					rest_at += (sk.get_bone_global_rest(bind_bone[j]) * skin.get_bind_pose(j) * verts[vi]) * w
+					entry.binds.append(j)
+					entry.bw.append(w)
+				entry["out"] = rest_at.distance_to(middle)
+				var part: Dictionary = _parts[pi]
+				var found: Array = part.get("skin", [])
+				found.append(entry)
+				# (Keep only the furthest few as we go.)
+				if found.size() > SKIN_POINTS * 4:
+					found.sort_custom(func(x, y): return x.out > y.out)
+					found.resize(SKIN_POINTS)
+				part["skin"] = found
+	for part in _parts:
+		var found: Array = part.get("skin", [])
+		found.sort_custom(func(x, y): return x.out > y.out)
+		part["skin"] = found.slice(0, SKIN_POINTS)
+	var report := ""
+	for part in _parts:
+		report += "%s %s: %d points, " % [part.side, part.kind, part.get("skin", []).size()]
+	print("Flight: body markers on his skin - ", report)
+
+
+## How many skin points each marker uses (the furthest out).
+const SKIN_POINTS := 3
+
+
+## Where one of those skin points is now (world, feet), moved by his bones
+## as his skin is.
+func _skin_point(e: Dictionary) -> Vector3:
+	var sk: Skeleton3D = rig.skeleton
+	var skin: Skin = e.skin
+	var bone_of: PackedInt32Array = e.bone_of
+	var at := Vector3.ZERO
+	var binds: PackedInt32Array = e.binds
+	var bw: PackedFloat32Array = e.bw
+	for k in binds.size():
+		var j := binds[k]
+		at += (sk.get_bone_global_pose(bone_of[j]) * skin.get_bind_pose(j) * (e.v as Vector3)) * bw[k]
+	return (sk.global_transform * at) / FT
 
 
 ## Each marker against the land (and spires, cliffs) and the sky obstacles:
@@ -1695,47 +1809,54 @@ func _hit_parts(f: Frame) -> bool:
 	# reach at all (one check for his whole body, so the markers usually
 	# don't each look through every obstacle).
 	var spots: Array[Vector3] = []
+	var spot_part: Array[int] = []
 	var reach_most := 0.0
-	for part in _parts:
-		var at: Vector3 = (sk_t * rig.skeleton.get_bone_global_pose(part.bone).origin) / FT + shift
-		spots.append(at)
+	for pi in _parts.size():
+		var part: Dictionary = _parts[pi]
+		var skin_pts: Array = part.get("skin", []) if fit_markers_to_mesh else []
+		if skin_pts.is_empty():
+			# (A ball round the bone, Head / Hand / Foot / Wingtip Hit Radius Ft.)
+			var at: Vector3 = (sk_t * rig.skeleton.get_bone_global_pose(part.bone).origin) / FT + shift
+			spots.append(at)
+			spot_part.append(pi)
+		else:
+			for e in skin_pts:
+				spots.append(_skin_point(e) + shift)
+				spot_part.append(pi)
+	for at in spots:
 		reach_most = maxf(reach_most, at.distance_to(position_ft))
 	var has_obstacles: bool = "obstacles" in terrain and not terrain.obstacles.is_empty() \
 			and terrain.obstacle_push(position_ft, reach_most + 10.0) != Vector3.ZERO
 	var shift0 := shift
 	# (Density-field land: if his middle is further from all rock than his
 	# furthest marker reaches, nothing can be touching.)
-	if has_field and terrain.distance_ft(position_ft) > reach_most + 8.0:
+	if has_field and terrain.distance_ft(position_ft) > reach_most + 20.0:
 		return true
-	for i in _parts.size():
-		var part: Dictionary = _parts[i]
+	# (Hitting the drawn rock: Godot's physics, against the collision meshes.)
+	var space: PhysicsDirectSpaceState3D = null
+	if hit_the_drawn_rock and rig.is_inside_tree():
+		space = rig.get_world_3d().direct_space_state
+	# Each part counts once a frame: its point that's furthest into the rock.
+	var deepest := {}
+	for i in spots.size():
+		var part0: Dictionary = _parts[spot_part[i]]
+		var r0 := skin_hit_radius_ft if (fit_markers_to_mesh and not part0.get("skin", []).is_empty()) else _part_value(part0.kind, head_hit_radius_ft, hand_hit_radius_ft, foot_hit_radius_ft, wingtip_hit_radius_ft)
+		var d0 := _spot_push(space, has_field, has_obstacles, has_land, spots[i], r0, part0.kind).length()
+		if d0 > 0.0 and d0 > float(deepest.get(spot_part[i], [-1, 0.0])[1]):
+			deepest[spot_part[i]] = [i, d0]
+	var chosen: Array[int] = []
+	for key in deepest:
+		chosen.append(int(deepest[key][0]))
+	for i in chosen:
+		var part: Dictionary = _parts[spot_part[i]]
 		var kind: String = part.kind
 		# (Plus however far the hits before it have pushed him.)
 		var p: Vector3 = spots[i] + (shift - shift0)
 		var radius := _part_value(kind, head_hit_radius_ft, hand_hit_radius_ft, foot_hit_radius_ft, wingtip_hit_radius_ft)
-		var push := Vector3.ZERO
-		if has_field:
-			# (Land built from a density field knows exactly how far each
-			# point is from its rock - walls, ledges, overhangs and all.)
-			push = terrain.solid_push(p, radius)
-			if push.normalized().y > 0.7 and (kind == "foot" or on_ground):
-				push = Vector3.ZERO
-		elif has_obstacles:
-			push = terrain.obstacle_push(p, radius)
-			# (An island's or arch's top is ground too: see below.)
-			if push.normalized().y > 0.7 and (kind == "foot" or on_ground):
-				push = Vector3.ZERO
-		if has_land and not has_field:
-			var h: float = terrain.height_ft_at(p)
-			if p.y < h + radius:
-				var ln: Vector3 = terrain.normal_at(p)
-				# (Feet on ground they can stand on is landing; on his feet,
-				# nothing touching the ground under him counts.)
-				if not (ln.y > 0.7 and (kind == "foot" or on_ground)):
-					# (How deep, measured square to the surface.)
-					var depth := (h + radius - p.y) * maxf(ln.y, 0.05)
-					if depth > push.length():
-						push = ln * depth
+		if fit_markers_to_mesh and not part.get("skin", []).is_empty():
+			# (On his skin: just a touch of thickness - see Skin Hit Radius Ft.)
+			radius = skin_hit_radius_ft
+		var push := _spot_push(space, has_field, has_obstacles, has_land, p, radius, kind)
 		if push == Vector3.ZERO:
 			continue
 		var n := push.normalized()
@@ -1773,6 +1894,64 @@ func _hit_parts(f: Frame) -> bool:
 		# The part itself flinches.
 		rig.knock(kind, part.side, into / crash_at, n)
 	return true
+
+
+## How far one marker point (feet) is into the rock: the push (feet) that
+## takes it out, or zero. (Ground it can stand on doesn't count for his feet,
+## or for any part while he's on his feet.)
+func _spot_push(space: PhysicsDirectSpaceState3D, has_field: bool, has_obstacles: bool, has_land: bool, p: Vector3, radius: float, kind: String) -> Vector3:
+	var push := Vector3.ZERO
+	if space != null:
+		push = _drawn_rock_push(space, p, radius)
+		if push.normalized().y > 0.7 and (kind == "foot" or on_ground):
+			push = Vector3.ZERO
+	elif has_field:
+		# (Land built from a density field knows exactly how far each
+		# point is from its rock - walls, ledges, overhangs and all.)
+		push = terrain.solid_push(p, radius)
+		if push.normalized().y > 0.7 and (kind == "foot" or on_ground):
+			push = Vector3.ZERO
+	elif has_obstacles:
+		push = terrain.obstacle_push(p, radius)
+		# (An island's or arch's top is ground too: see below.)
+		if push.normalized().y > 0.7 and (kind == "foot" or on_ground):
+			push = Vector3.ZERO
+	if has_land and not has_field and space == null:
+		var h: float = terrain.height_ft_at(p)
+		if p.y < h + radius:
+			var ln: Vector3 = terrain.normal_at(p)
+			# (Feet on ground they can stand on is landing; on his feet,
+			# nothing touching the ground under him counts.)
+			if not (ln.y > 0.7 and (kind == "foot" or on_ground)):
+				# (How deep, measured square to the surface.)
+				var depth := (h + radius - p.y) * maxf(ln.y, 0.05)
+				if depth > push.length():
+					push = ln * depth
+	return push
+
+
+var _hit_ball := SphereShape3D.new()
+var _hit_query := PhysicsShapeQueryParameters3D.new()
+
+
+## If a ball this wide (radius, feet) at this point (feet) overlaps the drawn
+## rock - the collision meshes on Godot's physics layer 1 (land, spires,
+## islands, arches; not his own ragdoll, which is on layer 2) - the push
+## (feet) that takes it out, square to the surface it touches; else zero.
+func _drawn_rock_push(space: PhysicsDirectSpaceState3D, p: Vector3, radius: float) -> Vector3:
+	_hit_ball.radius = radius * FT
+	_hit_query.shape = _hit_ball
+	_hit_query.collision_mask = 1
+	_hit_query.transform = Transform3D(Basis.IDENTITY, p * FT)
+	var info := space.get_rest_info(_hit_query)
+	if info.is_empty():
+		return Vector3.ZERO
+	var n: Vector3 = info.normal
+	var touch: Vector3 = info.point / FT
+	var depth := radius - (p - touch).dot(n)
+	if depth <= 0.0:
+		return Vector3.ZERO
+	return n * depth
 
 
 ## One of four settings, by body part.
