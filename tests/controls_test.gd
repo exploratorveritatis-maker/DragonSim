@@ -19,28 +19,31 @@ func _ready() -> void:
 	fl = game.flight
 	sticks = game.sticks
 	game.wind.enabled = false
-	# Rolling: how far he leans after half a second, one second and a half.
-	for layout in [1, 2]:
-		sticks.stick_layout = layout
-		for push in [0.3, 0.6, 1.0]:
-			_start()
-			await _wait(2.0)
-			var t := 0.0
-			var marks := ""
-			var next := 0.5
-			while t < 1.5 and not fl.fallen:
-				if layout == 1:
-					_hold(Vector2.ZERO, Vector2(push, 0), false, true)
-				else:
-					_hold(Vector2(0, -push), Vector2(0, push), true, true)
-				await get_tree().process_frame
-				t += minf(get_process_delta_time(), 0.05)
-				if t >= next:
-					marks += " %.1f s: %+.0f deg," % [next, fl.lean_deg]
-					next += 0.5
-			lines.append("%s, roll stick %.0f%% out: lean after%s" % [sticks.LAYOUT_NAMES[layout], push * 100.0, marks])
-			sticks._left.let_go()
-			sticks._right.let_go()
+	# Wings and tail: each stick move, held 1.5 s from 50 mph level.
+	sticks.stick_layout = 1
+	var moves: Array = [
+		["left stick 60% right (roll)", Vector2(0.6, 0), Vector2.ZERO],
+		["left stick full right (roll)", Vector2(1.0, 0), Vector2.ZERO],
+		["left stick pulled down (nose up)", Vector2(0, -0.6), Vector2.ZERO],
+		["right stick right (rudder)", Vector2.ZERO, Vector2(0.8, 0)],
+		["right stick up (tuck both)", Vector2.ZERO, Vector2(0, 0.8)],
+		["right stick down and right (pivot)", Vector2.ZERO, Vector2(0.7, -0.7)],
+		["roll right and pull (a banked turn)", Vector2(0.6, -0.4), Vector2.ZERO],
+	]
+	for mv in moves:
+		_start()
+		await _wait(2.0)
+		var v0: Vector3 = fl.velocity
+		var h0: float = fl.heading_deg
+		var y0: float = fl.position_ft.y
+		var t := 0.0
+		while t < 1.5 and not fl.fallen:
+			_hold(mv[1], mv[2], mv[1] != Vector2.ZERO, mv[2] != Vector2.ZERO)
+			await get_tree().process_frame
+			t += minf(get_process_delta_time(), 0.05)
+		lines.append("  %s: speed %.0f -> %.0f mph, height %+.0f ft, lean %+.0f deg, heading %+.0f deg, nose %+.0f deg" % [mv[0], v0.length() / MPH, fl.velocity.length() / MPH, fl.position_ft.y - y0, fl.lean_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0), fl.pitch_deg])
+		sticks._left.let_go()
+		sticks._right.let_go()
 	var file := FileAccess.open("res://tests/controls_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()
