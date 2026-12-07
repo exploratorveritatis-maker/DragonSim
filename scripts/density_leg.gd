@@ -588,10 +588,28 @@ func has_terrain() -> bool:
 	return true
 
 
-## The ground's height under this point (feet).
+## The ground's height under this point (feet): the first rock straight
+## below it. (Close to the rock it feels its way down the field, so a spire's
+## narrowing top or a fin's edge is exactly where it's drawn; well above
+## everything, the quicker column top is close enough.)
 func height_ft_at(pos_ft: Vector3) -> float:
 	var l := _to_leg(pos_ft.x, pos_ft.z)
-	return _column_top(l.x, l.y)
+	var top := _column_top(l.x, l.y)
+	if pos_ft.y - top > 60.0:
+		return top
+	var y := pos_ft.y
+	var d := _sdf(l.x, y, l.y)
+	if d < 0.0:
+		# (Inside the rock: the surface just above.)
+		return y - d
+	for _k in 48:
+		if d < 0.3:
+			return y - d
+		y -= maxf(d, 0.75)
+		if y < top - 1000.0:
+			break
+		d = _sdf(l.x, y, l.y)
+	return minf(top, pos_ft.y)
 
 
 func height_ft_quick(x_ft: float, z_ft: float) -> float:

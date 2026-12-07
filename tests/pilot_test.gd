@@ -59,7 +59,7 @@ func _ready() -> void:
 		shape += " %.0f: %.0f, %.0f |" % [l.y, route[n].y, leg.distance_ft(route[n])]
 	_note(shape)
 	await _calibrate()
-	# await _turning()   (measured: see the report from before)
+	await _turning()
 	# Start at the route's beginning, heading along it.
 	var a: Vector3 = route[0]
 	var b: Vector3 = route[mini(6, route.size() - 1)]

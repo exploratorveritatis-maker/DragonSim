@@ -123,6 +123,16 @@ var flying := true
 ## gliding speed), at the slowest. 1 = flapping fully holds him up as he slows
 ## toward a hover; 0 = slow flight stalls unless he's going fast enough.
 @export_range(0.0, 1.5, 0.05) var slow_flight_support: float = 1.0
+## POWERED TURNS: flying slowly, his beat pushes the way his wings face -
+## through his back, so banked, part of each downstroke pushes him into the
+## turn, the way a bird beats harder round a tight corner. (Without it the
+## beat only held him up, and slow turns were wide: about 300 ft across at
+## 25 mph.) How much of that sideways push he gets (1 = all the bank gives) ...
+@export_range(0.0, 2.0, 0.05) var turn_beat: float = 1.0
+## ... and the most of it, for each bit of weight the beat is holding up (a
+## bank's slope: 1 = what a 45 degree bank gives, 2 = about 63 degrees). It
+## keeps a steep bank from flinging him sideways.
+@export_range(0.0, 4.0, 0.1) var turn_beat_most: float = 2.0
 
 @export_group("Hover (Flying Idle and climb)")
 ## HOW THE HOVER WORKS NOW (physically): there is no separate hover "mode".
@@ -1284,7 +1294,15 @@ func _wingbeat(f: Frame) -> void:
 			# sign makes the turn lower his nose, whichever way "right" points.)
 			var nose_up_sign := signf(f.body_right.cross(f.body_fwd).dot(f.body_up))
 			stroke_up = f.body_up.rotated(f.body_right, -nose_up_sign * deg_to_rad(_hang_keep_deg))
-		var lift_way := Vector3.UP.lerp(stroke_up / maxf(stroke_up.y, 0.5), _hang)
+		var fly_way := Vector3.UP
+		if turn_beat > 0.0 and f.body_up.y > 0.05:
+			# (Flying banked: his stroke pushes the way his back faces, so
+			# its sideways part swings him round the turn - see Turn Beat.)
+			var side := Vector3(f.body_up.x, 0.0, f.body_up.z) / f.body_up.y * turn_beat
+			if side.length() > turn_beat_most:
+				side = side.normalized() * turn_beat_most
+			fly_way += side
+		var lift_way := fly_way.lerp(stroke_up / maxf(stroke_up.y, 0.5), _hang)
 		f.acc += lift_way * up_push * upright * stroke * pulse
 	# (Tells the rig how much his wings are carrying, so it beats faster when
 	# the beat is doing the lifting - see the rig's Loaded Beat Rate.)
