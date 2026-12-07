@@ -19,23 +19,21 @@ func _ready() -> void:
 	fl = game.flight
 	sticks = game.sticks
 	game.wind.enabled = false
-	# The camera, as he rolls (held at each lean for a second): how far the
-	# camera's view is tilted from level.
-	var cam: Camera3D = game.head_cam
-	for rolls in [false, true]:
-		cam.camera_rolls_with_him = rolls
-		var row := "Camera rolls with him %s:" % ("ON" if rolls else "OFF")
-		for lean in [0.0, 45.0, 85.0, 180.0]:
-			_start()
-			var t := 0.0
-			while t < 1.2:
-				fl.position_ft = Vector3(0.0, 4000.0, 0.0)
-				fl.velocity = Vector3(0, 0, 1) * 50.0 * MPH
-				fl.attitude = Basis(Vector3(0, 0, 1), deg_to_rad(lean))
-				await get_tree().process_frame
-				t += minf(get_process_delta_time(), 0.05)
-			row += " dragon %.0f deg -> view tilted %.0f deg," % [lean, rad_to_deg(asin(clampf(cam.global_transform.basis.x.y, -1.0, 1.0)))]
-		lines.append(row)
+	# A hard turn on Wings and tail: rudder and roll both pushed 80% right
+	# (and the left stick pushed up halfway after a second), every quarter second.
+	sticks.stick_layout = 1
+	_start()
+	var row := "Hard right turn (left x 0.8, right x 0.8):"
+	lines.append(row)
+	var t := 0.0
+	var next := 0.0
+	while t < 5.0:
+		_hold(Vector2(0.8, 0.5 if t > 1.0 else 0.0), Vector2(0.8, 0.0), true, true)
+		await get_tree().process_frame
+		t += minf(get_process_delta_time(), 0.05)
+		if t >= next:
+			next += 0.25
+			lines.append("  %.2f s: corkscrew %d, lean %.0f, climb %.0f, left stick up %.2f, pitch used %.2f" % [t, fl.corkscrew_side, fl.lean_deg, fl.pitch_deg, 0.5 if t > 1.0 else 0.0, fl.pen.direct_pitch])
 	var file := FileAccess.open("res://tests/controls_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()

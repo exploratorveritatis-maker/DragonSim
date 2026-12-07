@@ -279,6 +279,13 @@ const LAYOUT_NAMES := ["Tilt steering", "Wings and tail", "One stick per wing"]
 ## Both sticks must come back inside this before another corkscrew can
 ## start (0.4 in the Red Wyvern).
 @export_range(0.1, 0.9, 0.05) var barrel_roll_rearm: float = 0.4
+## On the Wings and tail layout, a hard turn (rudder and roll pushed the same
+## way) is the same move as the corkscrew's both-sticks-hard, so with this on
+## a hard turn starts a corkscrew and flies him through it on its own for
+## about a second (your sticks are ignored until it ends). Off (the default):
+## Wings and tail never starts a corkscrew; the sticks are always yours.
+## (Tilt steering keeps its corkscrew either way.)
+@export var corkscrew_on_wings_and_tail := false
 ## How far his wings tuck while he spins through the corkscrew, after the
 ## stroke (0 = open, 1 = fully tucked). Fully tucked, his body is a dart
 ## that can push into the turn whichever way up he is, with little drag.
@@ -718,9 +725,10 @@ func _direct_layout(l: Vector2, r: Vector2, nose_up: float, delta: float) -> Vec
 		pressure = brake_pressure
 	pressure = _hover(brake if brake > 0.05 else 0.0, 0.0, pressure)
 	if stick_layout == 1:
-		# (Wings and tail: both sticks hard the same way still starts a
-		# corkscrew.)
-		var side := _corkscrew(l.x, r.x)
+		# (Wings and tail: both sticks hard the same way starts a corkscrew
+		# only with Corkscrew On Wings And Tail on - otherwise a hard turn
+		# would take the sticks away from you mid-turn.)
+		var side := _corkscrew(l.x, r.x) if corkscrew_on_wings_and_tail else _corkscrew(0.0, 0.0)
 		if side != 0:
 			# (Its wings, as always: the outside wing's stroke, then both
 			# tucked, then open to catch the spin.)
