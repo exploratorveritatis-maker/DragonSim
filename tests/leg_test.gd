@@ -171,61 +171,28 @@ func _ready() -> void:
 		if t > 1.5 and not shot_taken:
 			shot_taken = true
 			_shot("leg_headcam")
-	var hc = game.head_cam
-	# What the frames are spent on: drawing, case by case.
-	var light: DirectionalLight3D = null
-	for st in game.get_children():
-		if st is DirectionalLight3D:
-			light = st
-	var leg_meshes: Array = []
-	for st in leg.get_children():
-		if st is MeshInstance3D:
-			leg_meshes.append(st)
-	for case_i in 5:
-		match case_i:
-			1:
-				light.shadow_enabled = false
-			2:
-				game.air_rivers.visible = false
-			3:
-				for m in leg_meshes:
-					m.visible = false
-			4:
-				for m in leg_meshes:
-					m.visible = true
-				game.air_rivers.visible = true
-				light.shadow_enabled = true
-				hc.terrain = null
-		var f2 := 0
-		var ts := Time.get_ticks_usec()
-		while Time.get_ticks_usec() - ts < 3000000:
-			await get_tree().process_frame
-			f2 += 1
-		_note("   %s: %.0f frames per second (%d triangles drawn)" % [["as is", "no shadows", "no shadows, no river tunnels", "no shadows, no tunnels, no canyon meshes", "as is again"][case_i], f2 / 3.0, Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
-	var names := ""
-	for st in game.get_children():
-		if st.has_method("_process"):
-			var tp := Time.get_ticks_usec()
-			st._process(0.016)
-			names += "%s %.1f ms, " % [st.name, (Time.get_ticks_usec() - tp) / 1000.0]
-	for st in [game, fl, wf, game.rig]:
-		for m in ["_process", "_physics_process"]:
-			if st.has_method(m):
-				var tp := Time.get_ticks_usec()
-				st.call(m, 0.016)
-				names += "%s.%s %.1f ms, " % [st.name, m, (Time.get_ticks_usec() - tp) / 1000.0]
-	_note("   (one _process call each: %s)" % names)
-	var mount: Vector3 = hc._look_at
-	var tc := Time.get_ticks_usec()
-	for k in 100:
-		hc._in_tight_spaces(mount, 0.016)
-	_note("   camera's rock check: %.1f microseconds" % ((Time.get_ticks_usec() - tc) / 100.0))
-	tc = Time.get_ticks_usec()
-	for k in 100:
-		fl._hit_parts(fl._f)
-	_note("   body markers' check: %.1f microseconds" % ((Time.get_ticks_usec() - tc) / 100.0))
 	_note("   frame time spent in game code: %.1f ms, in physics: %.1f ms; objects drawn: %d, triangles drawn: %d" % [Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 	_note("   flying: %.0f frames per second (on this PC); he's now %s (%s), %.0f mph; the camera's biggest jump in a frame (beyond his own move): %.1f ft" % [frames / t, "fallen" if fl.fallen else "flying", fl.last_hit_part, fl.velocity.length() / MPH, worst_jump])
+	# --- Rolling: where the camera sits relative to him, level and rolled
+	# onto his side (held there), high in open air.
+	if fl.fallen:
+		fl.rig.stop_ragdoll()
+		fl.fallen = false
+	var hcam: Camera3D = game.head_cam
+	var rolls := ""
+	for roll_deg in [0.0, 80.0, -80.0]:
+		var hold := 0.0
+		var high := Vector3(fl.position_ft.x, leg.rim_ft + 1500.0, fl.position_ft.z)
+		while hold < 1.5:
+			fl.position_ft = high
+			fl.velocity = Vector3.ZERO
+			var heading_basis := Basis(Vector3.UP, 0.0)
+			fl.attitude = heading_basis * Basis(Vector3(0, 0, 1), deg_to_rad(roll_deg))
+			await get_tree().process_frame
+			hold += get_process_delta_time()
+		var off: Vector3 = hcam.global_position / FT - fl.position_ft
+		rolls += " rolled %.0f deg: camera %.0f ft back, %.0f ft up, %.0f ft to the side |" % [roll_deg, -off.z, off.y, off.x]
+	_note("   camera as he rolls (from his middle):%s" % rolls)
 	# --- 5. Pictures.
 	cam = Camera3D.new()
 	cam.far = 30000.0

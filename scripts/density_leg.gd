@@ -137,6 +137,10 @@ const FEAT_CELL := 200.0
 @export var feature_color := Color(0.86, 0.84, 0.78)
 ## ... and how brightly their edges are outlined (0 = not at all).
 @export_range(0.0, 2.0, 0.05) var feature_edge_glow: float = 0.35
+## Rock closer to the camera than this (feet) is drawn see-through - fully
+## right at the camera, fading in to solid at this distance - so a spire or
+## wall between the camera and the dragon doesn't block your view.
+@export_range(0.0, 150.0, 1.0) var near_fade_ft: float = 35.0
 ## Build on several threads at once.
 @export var use_threads := true
 ## Show the build report and frames per second at the top of the screen.
@@ -204,12 +208,12 @@ func build(_collision_target: Node3D) -> void:
 	# (Along the bottom of the screen, clear of the readouts at the top.)
 	_label = Label.new()
 	_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	_label.offset_top = -34.0
-	_label.offset_bottom = -8.0
+	_label.offset_top = -90.0
+	_label.offset_bottom = -50.0
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_label.add_theme_font_size_override("font_size", 16)
+	_label.add_theme_font_size_override("font_size", 22)
 	_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_label.add_theme_constant_override("outline_size", 4)
 	layer.add_child(_label)
@@ -693,8 +697,9 @@ func _make_material() -> void:
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
-render_mode cull_disabled;
+render_mode cull_back;
 uniform float rim_ft = 900.0;
+uniform float near_fade_ft = 35.0;
 uniform vec3 feature_color = vec3(0.86, 0.84, 0.78);
 uniform float feature_edge_glow = 0.35;
 varying vec3 wpos;
@@ -706,6 +711,17 @@ void vertex() {
 	feature = COLOR.r;
 }
 void fragment() {
+	// Rock right by the camera is see-through (a fine dither, thinning out
+	// toward the camera), so a spire or wall slipping between the camera
+	// and the dragon never blocks the view - and the camera never has to
+	// move for it. (From inside rock, its faces point away and aren't drawn.)
+	float cam_dist = length(VERTEX) / 0.3048;
+	if (cam_dist < near_fade_ft) {
+		float pattern = fract(dot(floor(FRAGCOORD.xy), vec2(0.5, 0.25)) + fract(FRAGCOORD.y * 0.5) * 0.5);
+		if (pattern > (cam_dist / near_fade_ft) * (cam_dist / near_fade_ft)) {
+			discard;
+		}
+	}
 	// The canyon: rock in warm layered bands, a little patchy; grass on the
 	// plateau top and sandy flats lower down.
 	float band = 0.5 + 0.5 * sin(wpos.y / 23.0 + sin(wpos.x / 310.0 + wpos.z / 270.0) * 1.7);
@@ -732,6 +748,7 @@ void fragment() {
 	_mat = ShaderMaterial.new()
 	_mat.shader = sh
 	_mat.set_shader_parameter("rim_ft", rim_ft)
+	_mat.set_shader_parameter("near_fade_ft", near_fade_ft)
 	_mat.set_shader_parameter("feature_color", Vector3(feature_color.r, feature_color.g, feature_color.b))
 	_mat.set_shader_parameter("feature_edge_glow", feature_edge_glow)
 
@@ -1064,7 +1081,12 @@ func _mesh_flats() -> void:
 				faces.append(v)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = _mat
+	# (The flats are drawn from both sides: their own copy of the material.)
+	var flat_mat: ShaderMaterial = _mat.duplicate()
+	var flat_sh := Shader.new()
+	flat_sh.code = _mat.shader.code.replace("render_mode cull_back;", "render_mode cull_disabled;")
+	flat_mat.shader = flat_sh
+	mi.material_override = flat_mat
 	add_child(mi)
 	triangle_count += int(faces.size() / 3.0)
 	var shape := ConcavePolygonShape3D.new()

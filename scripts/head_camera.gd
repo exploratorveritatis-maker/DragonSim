@@ -34,27 +34,7 @@ var terrain = null
 ## a hillside or on landing it slides up instead of going underground).
 @export_range(0.0, 30.0, 0.5) var ground_clearance_ft: float = 4.0
 
-@export_group("Tight spaces (density-field land)")
-## On land built from a density field (the canyon leg), rock between the
-## head and the camera pulls the camera in along its arm, so it never pops
-## up over a spire or a cliff. It pulls in quickly, so you're never looking
-## at the inside of the rock ...
-@export_range(1.0, 60.0, 0.5) var pull_in_speed: float = 20.0
-## ... and lets back out slowly (feet per second), so it doesn't pump in and
-## out as spires flash past.
-@export_range(5.0, 300.0, 5.0) var let_out_ft_per_s: float = 40.0
-## In a tight place the arm shortens on its own: down to this length (feet)
-## when rock is this close to his head (feet), back to full length when the
-## nearest rock is at least Roomy Ft away. A short arm sees round less rock.
-@export_range(5.0, 100.0, 1.0) var tight_arm_ft: float = 20.0
-@export_range(5.0, 300.0, 5.0) var tight_ft: float = 30.0
-@export_range(10.0, 600.0, 5.0) var roomy_ft: float = 160.0
-## How smoothly that happens (higher = quicker).
-@export_range(0.1, 10.0, 0.1) var tight_follow: float = 1.5
-
 var _pos := Vector3.ZERO
-var _arm_room_ft := 1e9   # how far out the arm can reach before rock (feet)
-var _tight_arm_ft := -1.0 # the arm's length for how tight it is round him (feet)
 var _look_at := Vector3.ZERO
 var _started := false
 
@@ -66,10 +46,17 @@ func _process(delta: float) -> void:
 	var up := rig.get_up_world()
 	var mount := head.origin + up * mount_height_ft * 0.3048
 	var look_dir := -head.basis.z  # along the snout
-	# The arm points back from the look direction, raised by arm_raise_degrees.
-	var right := look_dir.cross(up)
+	# The arm points back from the look direction, raised by arm_raise_degrees
+	# - raised toward the SKY, not toward the top of his back: so when he
+	# rolls (onto his side to slip between a spire and a wall, say) the
+	# camera stays where it was behind him instead of swinging round to
+	# his side and changing your view mid-gap.
+	var right := look_dir.cross(Vector3.UP)
+	if right.length() < 0.05:
+		# (Looking almost straight up or down: use his heading instead.)
+		right = rig.get_forward_world().cross(Vector3.UP)
 	if right.length() < 0.001:
-		right = rig.get_forward_world().cross(up)
+		right = look_dir.cross(up)
 	right = right.normalized()
 	var arm_dir := (-look_dir).rotated(right, -deg_to_rad(arm_raise_degrees)).normalized()
 	var want_pos := mount + arm_dir * arm_length_ft * 0.3048
@@ -79,53 +66,11 @@ func _process(delta: float) -> void:
 		_started = true
 	_pos = _pos.lerp(want_pos, 1.0 - exp(-arm_stiffness * delta))
 	_look_at = _look_at.lerp(mount, 1.0 - exp(-aim_stiffness * delta))
-	var shown := _pos
-	if terrain != null and terrain.has_method("distance_ft"):
-		shown = _in_tight_spaces(mount, delta)
-	elif terrain != null:
+	# Kept above the ground - except on land built from a density field (the
+	# canyon leg), where the camera never moves for rock: rock right next to
+	# it is drawn see-through instead (see density_leg.gd's Near Fade Ft).
+	if terrain != null and not terrain.has_method("distance_ft"):
 		_pos.y = maxf(_pos.y, terrain.height_m_at(_pos) + ground_clearance_ft * 0.3048)
-		shown = _pos
-	global_position = shown
-	if (_look_at - shown).length() > 0.01:
+	global_position = _pos
+	if (_look_at - _pos).length() > 0.01:
 		look_at(_look_at, up)
-
-
-## On density-field land: where the camera goes along its arm (metres),
-## pulled in by rock between it and the head, and shortened in tight places
-## (see the Tight Spaces settings). The arm's smoothed swing (_pos) is kept
-## as it is; only how far out along it the camera sits changes.
-func _in_tight_spaces(mount: Vector3, delta: float) -> Vector3:
-	var mount_ft := mount / 0.3048
-	var off := (_pos - mount) / 0.3048
-	var full := off.length()
-	if full < 0.01:
-		return _pos
-	var dir := off / full
-	# How tight it is round his head: the arm shortens smoothly.
-	var room: float = terrain.distance_ft(mount_ft)
-	var want := lerpf(minf(tight_arm_ft, full), full, smoothstep(tight_ft, roomy_ft, room))
-	if _tight_arm_ft < 0.0:
-		_tight_arm_ft = want
-	_tight_arm_ft = lerpf(_tight_arm_ft, want, 1.0 - exp(-tight_follow * delta))
-	var reach := minf(full, _tight_arm_ft)
-	# Rock along the arm: step out from the head, as far as the rock allows
-	# (each step as long as the distance to the nearest rock, so it can't
-	# step into it), keeping the camera Ground Clearance Ft clear of it.
-	var t := 0.0
-	var clear := maxf(ground_clearance_ft, 1.0)
-	var free := reach
-	for _k in 24:
-		var d: float = terrain.distance_ft(mount_ft + dir * t)
-		if d < clear:
-			free = maxf(t - clear, 0.0)
-			break
-		t += maxf(d - clear * 0.5, 1.0)
-		if t >= reach:
-			break
-	# In fast, out slowly.
-	if free < _arm_room_ft:
-		_arm_room_ft = lerpf(_arm_room_ft, free, 1.0 - exp(-pull_in_speed * delta))
-		_arm_room_ft = minf(_arm_room_ft, free + 2.0)
-	else:
-		_arm_room_ft = minf(_arm_room_ft + let_out_ft_per_s * delta, free)
-	return mount + dir * minf(reach, _arm_room_ft) * 0.3048
