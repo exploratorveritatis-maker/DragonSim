@@ -33,6 +33,12 @@ var terrain = null
 ## The camera never goes lower than this above the ground, in feet (so near
 ## a hillside or on landing it slides up instead of going underground).
 @export_range(0.0, 30.0, 0.5) var ground_clearance_ft: float = 4.0
+## On: the camera rolls with him - his back is always "up" on the screen and
+## the world tilts when he banks. Off: the camera keeps the horizon level -
+## the world stays upright and you see him roll. (Off, when he points
+## nearly straight up or down, the camera borrows his own "up" for that
+## moment, so it doesn't spin round at the top of a loop.)
+@export var camera_rolls_with_him := false
 
 var _pos := Vector3.ZERO
 var _look_at := Vector3.ZERO
@@ -73,4 +79,15 @@ func _process(delta: float) -> void:
 		_pos.y = maxf(_pos.y, terrain.height_m_at(_pos) + ground_clearance_ft * 0.3048)
 	global_position = _pos
 	if (_look_at - _pos).length() > 0.01:
-		look_at(_look_at, up)
+		var view_up := up
+		if not camera_rolls_with_him:
+			# Level horizon: the sky's up - but looking nearly straight up or
+			# down, ease over to his own up (the sky's up can't steer the
+			# camera there).
+			var looking := (_look_at - global_position).normalized()
+			var steep := smoothstep(0.9, 0.99, absf(looking.dot(Vector3.UP)))
+			view_up = Vector3.UP.lerp(up, steep)
+			if view_up.length() < 0.1:
+				view_up = up
+			view_up = view_up.normalized()
+		look_at(_look_at, view_up)
