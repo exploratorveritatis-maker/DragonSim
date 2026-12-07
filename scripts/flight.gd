@@ -421,6 +421,13 @@ var flying := true
 ## coordinated turn; lower = he skids and turns slower than the bank says).
 @export_range(0.0, 1.5, 0.05) var steer_coordination: float = 1.0
 
+## The steadying tail, for the touch sticks' direct layouts (Wings and
+## tail, One stick per wing): how hard his tail keeps his body lined up with
+## his path, on top of the air's own pull (Yaw Steadiness). 0 = none (he can
+## skid and slew); 1 = as much again; higher = tighter. Turn it down as
+## you get better.
+@export_range(0.0, 3.0, 0.05) var steadying_tail: float = 1.0
+
 @export_group("Ground and start")
 ## Height of the ground, in feet, where there's no terrain (and everywhere
 ## when no terrain is hooked up).
@@ -1338,7 +1345,7 @@ func _steering(f: Frame) -> Vector2:
 	# his feet, not hanging in a hover). (Uses how much he's hanging right now,
 	# not the eased body pose, so steering lets go the moment he's slow enough
 	# to hang.)
-	f.holding = pen.pen_touching and _hang < 0.5 and not on_ground and corkscrew_side == 0
+	f.holding = pen.pen_touching and _hang < 0.5 and not on_ground and corkscrew_side == 0 and not pen.direct_steer
 	# The moment the controls are let go, the nose angle to keep (touch
 	# sticks: see pen.keep_pitch_when_lifted): where his nose is, if you were
 	# last moving it up or down; otherwise the climb angle Hold steering was
@@ -1439,6 +1446,11 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	else:
 		tail_turn.y = -tail_rudder_power * pen.tail_yaw * control
 	turn += tail_turn
+	# The steadying tail (the touch sticks' direct layouts): his tail keeps
+	# his body lined up with where he's going, so he doesn't skid or slew
+	# round - your thumbs still do all the turning (see Steadying Tail).
+	if pen.direct_steer and steadying_tail > 0.0:
+		turn.y -= steadying_tail * yaw_steadiness * sin(f.sideslip) * air * (1.0 - hang_pose)
 	# Pen lifted off the screen (hovering the pen): his wings go neutral and he
 	# levels himself - upright, nose to the horizon - like a bird recovering
 	# when the controls are let go. Touch the pen again to take over.

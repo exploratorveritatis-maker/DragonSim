@@ -66,6 +66,19 @@ var brake_keeps_nose := false
 ## the touch sticks' right stick sideways, for a gentle yaw that costs almost
 ## no speed. The pen doesn't use it (always 0).
 var tail_yaw := 0.0
+## (Set by the touch sticks' direct layouts.) Direct Steer: the stick's pitch
+## and roll go straight to his wings (Direct Pitch, Direct Roll, -1..1: + =
+## nose up, roll right) instead of Hold steering. Direct Wings: each wing's
+## shape is set directly (Direct Wing L / R: -1 flared .. 0 open .. 1 tucked)
+## instead of from the slide.
+var direct_steer := false
+var direct_pitch := 0.0
+var direct_roll := 0.0
+var direct_wings := false
+var direct_wing_l := 0.0
+var direct_wing_r := 0.0
+## (Touch sticks, Wings and tail: how far the tail stick turns his head, degrees.)
+var direct_head_yaw := 0.0
 ## Set by the touch sticks during a barrel roll (and the levelling out after
 ## it): while true, the tail turns him around the horizon (the world's up)
 ## instead of around his own body, so holding it over keeps turning him the
@@ -280,6 +293,14 @@ func _drive_wings() -> void:
 		_slide_held_off = true
 	elif _slide_held_off and slide_run_amount() == 0.0 and slide_turn_amount() == 0.0:
 		_slide_held_off = false
+	if direct_wings and pen_touching and not on_ground:
+		# (Touch sticks, one stick per wing: each wing's shape set directly.)
+		rig.wing_left = direct_wing_l
+		rig.wing_right = direct_wing_r
+		rig.wing_extend_left = 0.0
+		rig.wing_extend_right = 0.0
+		_fold_side = clampf((direct_wing_r - direct_wing_l) * 0.5, -1.0, 1.0)
+		return
 	if not pen_touching or _slide_held_off:
 		# The slide only exists while the tip is on the pad; hovering = glide wings.
 		rig.wing_left = 0.0
@@ -340,7 +361,11 @@ func _drive_tilt(delta: float, use_pen: bool) -> void:
 	if flight_active:
 		# Flying: the pen's tilt is how hard the wings work, straight. The air
 		# (flight.gd) does the turning.
-		if use_pen and steering_now:
+		if use_pen and direct_steer:
+			# (Touch sticks, direct layouts: straight from the sticks.)
+			want_pitch_work = direct_pitch
+			want_lean_work = direct_roll
+		elif use_pen and steering_now:
 			# Hold steering is flying him: flight.gd works out what the wings do.
 			want_pitch_work = steer_pitch_work
 			want_lean_work = steer_lean_work
@@ -421,7 +446,7 @@ func _apply_tilt() -> void:
 func _drive_head_from_phone() -> void:
 	var x := _past_dead_zone(phone_tilt.x, phone_dead_zone, 1.0)
 	var y := _past_dead_zone(phone_tilt.y, phone_dead_zone, 1.0)
-	rig.look_yaw_target = -x * phone_head_max_turn
+	rig.look_yaw_target = -x * phone_head_max_turn + direct_head_yaw
 	rig.look_pitch_target = -y * (phone_head_max_down if y > 0.0 else phone_head_max_up)
 
 

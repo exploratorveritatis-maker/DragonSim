@@ -79,6 +79,7 @@ var reader          # reads the real S Pen (pen_reader.gd)
 var sticks          # the touch sticks and breath button (touch_controls.gd)
 var _use_sticks := false
 var _controls_btn: Button
+var _layout_choice_btn: Button
 var pad             # the pen pad (pen_pad.gd)
 var _layout_btn: Button
 var _editor: PanelContainer
@@ -226,6 +227,16 @@ func _build_editor(layer: CanvasLayer) -> void:
 		pad.editing = not _use_sticks
 		sticks.editing = _use_sticks)
 	box.add_child(_controls_btn)
+	# Which stick layout (see Stick Layout in touch_controls.gd).
+	_layout_choice_btn = Button.new()
+	_layout_choice_btn.custom_minimum_size = Vector2(480, 64)
+	_layout_choice_btn.add_theme_font_size_override("font_size", 22)
+	_layout_choice_btn.text = "Sticks: %s" % sticks.LAYOUT_NAMES[sticks.stick_layout]
+	_layout_choice_btn.pressed.connect(func():
+		sticks.stick_layout = (sticks.stick_layout + 1) % sticks.LAYOUT_NAMES.size()
+		_layout_choice_btn.text = "Sticks: %s" % sticks.LAYOUT_NAMES[sticks.stick_layout]
+		_save_layout())
+	box.add_child(_layout_choice_btn)
 	var size_label := Label.new()
 	size_label.text = "Pen pad size"
 	size_label.add_theme_font_size_override("font_size", 20)
@@ -384,6 +395,7 @@ func _save_layout() -> void:
 	cfg.set_value("controls", "twin_sticks", _use_sticks)
 	cfg.set_value("sticks", "breath_button", sticks.breath_spot)
 	cfg.set_value("sticks", "glide_button", sticks.glide_spot)
+	cfg.set_value("sticks", "layout", sticks.stick_layout)
 	cfg.save(LAYOUT_FILE)
 
 
@@ -397,4 +409,7 @@ func _load_layout() -> void:
 	_use_sticks = cfg.get_value("controls", "twin_sticks", _use_sticks)
 	sticks.breath_spot = cfg.get_value("sticks", "breath_button", Vector2(-1.0, -1.0))
 	sticks.glide_spot = cfg.get_value("sticks", "glide_button", Vector2(-1.0, -1.0))
+	sticks.stick_layout = cfg.get_value("sticks", "layout", sticks.stick_layout)
+	if _layout_choice_btn != null:
+		_layout_choice_btn.text = "Sticks: %s" % sticks.LAYOUT_NAMES[sticks.stick_layout]
 	sticks.place_controls()

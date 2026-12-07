@@ -101,6 +101,40 @@ var editing := false:
 ## Draw the faint thumb rings in the bottom corners while no thumb is down.
 @export var show_thumb_hints: bool = true
 
+@export_group("Stick layout")
+## Which stick layout flies him (switch it in the game too: LAYOUT, then the
+## "Sticks:" button):
+##   TILT STEERING - the left stick asks for a turn or climb and the game
+##     banks and pitches him for it; the right stick is the accelerator (up)
+##     and brake (down), sideways a gentle tail turn.
+##   WINGS AND TAIL - the right stick is his WINGS: up tucks both (narrower,
+##     faster, sinks), down flares both (the brake); sideways folds the wing
+##     on that side and reaches out the other (rolls him that way), and down
+##     to a side flares just that wing (a pivot, a hairpin). The left stick
+##     is his TAIL and HEAD: up and down tip his nose (the tail as an
+##     elevator), sideways swings him (the tail as a rudder) and turns his
+##     head that way.
+##   ONE STICK PER WING - the left stick is his left wing, the right stick
+##     his right wing. Up and down angles that wing (more or less lift: both
+##     together pitch him, opposite ways roll him); in toward the middle
+##     tucks it, out to the side flares it. Hold only one stick and it moves
+##     BOTH wings together (Linked Wings), so climbs, dives, tucks and the
+##     brake are one thumb; put the second thumb down to split them.
+## In the two new layouts there's no accelerator: he flaps on his own to
+## Base Speed Mph and holds it; tucking and diving go faster, flaring slows
+## him, and the wind and currents carry him past it. (The Glide button still
+## stops his flapping.)
+@export_enum("Tilt steering", "Wings and tail", "One stick per wing") var stick_layout: int = 1
+## The speed he flaps to on his own in the two new layouts (mph).
+@export_range(10.0, 110.0, 1.0) var base_speed_mph: float = 50.0
+## One stick per wing: hold only one stick and it moves both wings.
+@export var linked_wings: bool = true
+## Wings and tail: how far the left stick turns his head, in degrees.
+@export_range(0.0, 90.0, 1.0) var tail_head_turn_deg: float = 35.0
+
+## The layouts' names, for the in-game button.
+const LAYOUT_NAMES := ["Tilt steering", "Wings and tail", "One stick per wing"]
+
 @export_group("Accelerator and brake (right stick)")
 ## The right stick is an accelerator, not a throttle: pushing it up speeds him
 ## up (harder the further you push), and letting go keeps whatever speed he's
@@ -460,6 +494,9 @@ func _process(delta: float) -> void:
 	var pressure := 0.0
 	var yaw := 0.0
 	if pen.on_ground:
+		pen.direct_steer = false
+		pen.direct_wings = false
+		pen.direct_head_yaw = 0.0
 		# On his feet: the right stick runs and turns him (the pen's slide),
 		# and the left stick's climb (pulled back - down, with Invert Pitch on)
 		# beats the wings to take off.
@@ -473,7 +510,16 @@ func _process(delta: float) -> void:
 		slide = r
 		pressure = maxf(nose_up, 0.0)
 		tilt = Vector2(0.0, -nose_up)
+	elif stick_layout != 0:
+		# The two direct layouts (see Stick Layout).
+		var out := _direct_layout(l, r, nose_up, delta)
+		pressure = out.x
+		beat_rate = out.y
+		yaw = pen.tail_yaw
 	else:
+		pen.direct_steer = false
+		pen.direct_wings = false
+		pen.direct_head_yaw = 0.0
 		# Left stick: nose up/down and bank (the pen's tilt: + y = nose down).
 		tilt = Vector2(l.x, -nose_up)
 		# Right stick up = accelerator, down = brake; centered = keep speed.
@@ -552,7 +598,8 @@ func _process(delta: float) -> void:
 	pen.pen_touching = active
 	pen.pen_pressure = pressure if active else 0.0
 	pen.pen_tilt = tilt
-	pen.pen_slide = slide if active else Vector2.ZERO
+	if not (stick_layout != 0 and not pen.on_ground):
+		pen.pen_slide = slide if active else Vector2.ZERO
 	pen.tail_yaw = yaw
 	pen.hover_hold = _hovering and not pen.on_ground
 	pen.hover_drop = _hovering and _hover_sinking and _hover_dropping and not pen.on_ground
@@ -565,6 +612,87 @@ func _process(delta: float) -> void:
 	# During a roll (and levelling out after it), the tail turns him around
 	# the horizon, so holding it over makes a turning barrel roll.
 	pen.tail_turns_level = _roll_dir != 0 or _level_left > 0.0
+
+
+## The two direct layouts, flying (see Stick Layout). Sets the pen's wing and
+## steering controls straight from the sticks; returns [the wingbeat
+## pressure, the beat rate pressure] - his own flapping to hold Base Speed
+## Mph, or the brake and the hover when his wings are flared.
+func _direct_layout(l: Vector2, r: Vector2, nose_up: float, delta: float) -> Vector2:
+	pen.direct_steer = true
+	var pitch := 0.0
+	var roll := 0.0
+	pen.tail_yaw = 0.0
+	if stick_layout == 1:
+		# WINGS AND TAIL. Right stick = the wings, the same mixing the pen's
+		# slide always had (up tucks, down flares, sideways folds that side's
+		# wing and reaches out the other, down to a side flares that wing).
+		pen.direct_wings = false
+		pen.pen_slide = r
+		# Left stick = the tail (nose up/down, and the rudder) and the head.
+		pitch = nose_up
+		pen.tail_yaw = l.x
+		pen.direct_head_yaw = -l.x * tail_head_turn_deg
+	else:
+		# ONE STICK PER WING. Each stick: up/down angles that wing (its lift:
+		# nose_up's sign, so Invert Pitch works the same way), in tucks,
+		# out flares.
+		pen.direct_wings = true
+		pen.direct_head_yaw = 0.0
+		var lift_l := l.y * (-1.0 if invert_pitch else 1.0)
+		var lift_r := r.y * (-1.0 if invert_pitch else 1.0)
+		var shape_l := l.x          # left stick right (in) = tuck, left (out) = flare
+		var shape_r := -r.x         # right stick left (in) = tuck, right (out) = flare
+		var held_l := _left.finger != -99
+		var held_r := _right.finger != -99
+		if linked_wings and held_l != held_r:
+			# Only one thumb down: that stick moves both wings together.
+			if held_l:
+				lift_r = lift_l
+				shape_r = shape_l
+			else:
+				lift_l = lift_r
+				shape_l = shape_r
+		pen.direct_wing_l = clampf(shape_l, -1.0, 1.0)
+		pen.direct_wing_r = clampf(shape_r, -1.0, 1.0)
+		pitch = (lift_l + lift_r) * 0.5
+		# (More lift on the left wing rolls him right.)
+		roll = (lift_l - lift_r) * 0.5
+	pen.direct_pitch = clampf(pitch, -1.0, 1.0)
+	pen.direct_roll = clampf(roll, -1.0, 1.0)
+	# His own flapping holds Base Speed Mph; flared wings brake him, and
+	# braked to a stop he hovers (the same hover as before).
+	var wl: float = pen.direct_wing_l if stick_layout == 2 else flight.rig.wing_left
+	var wr: float = pen.direct_wing_r if stick_layout == 2 else flight.rig.wing_right
+	var brake := clampf(-(wl + wr) * 0.5, 0.0, 1.0)
+	_cruise_mph = base_speed_mph
+	_accel_was = 0
+	var pressure := _accelerator(0.0, delta)
+	var beat_rate := -1.0
+	var mph: float = flight.air_velocity.length() / 1.46667
+	if mph > beat_rate_from_mph:
+		var f := clampf((mph - beat_rate_from_mph) / maxf(beat_rate_full_mph - beat_rate_from_mph, 1.0), 0.0, 1.0)
+		beat_rate = lerpf(beat_rate_min_pressure, 1.0, f)
+	if glide_held:
+		pressure = 0.0
+	elif brake > 0.05:
+		pressure = brake_pressure
+	pressure = _hover(brake if brake > 0.05 else 0.0, 0.0, pressure)
+	if stick_layout == 1:
+		# (Wings and tail: both sticks hard the same way still starts a
+		# corkscrew.)
+		var side := _corkscrew(l.x, r.x)
+		if side != 0:
+			# (Its wings, as always: the outside wing's stroke, then both
+			# tucked, then open to catch the spin.)
+			pen.direct_pitch = 0.0
+			if flight.corkscrew_catching:
+				pen.pen_slide = Vector2.ZERO
+			elif flight.corkscrew_stroke_due:
+				pen.pen_slide = Vector2(float(side), 0.0)
+			else:
+				pen.pen_slide = Vector2(0.0, corkscrew_tuck)
+	return Vector2(pressure, beat_rate)
 
 
 ## The accelerator (right stick up), and keeping speed when it's centered.
