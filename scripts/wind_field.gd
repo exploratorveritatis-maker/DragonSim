@@ -183,6 +183,16 @@ var sun: DirectionalLight3D = null
 ## How strongly they blow, as a share of the speeds the land gives them
 ## (1 = as given; 0.5 = half).
 @export_range(0.0, 3.0, 0.05) var river_strength: float = 1.0
+## RIVER ENDS: a river that runs into a dead end (a canyon's head wall)
+## doesn't vanish - the air turns and climbs the wall, then spills over the
+## rim and runs on over the top for a while. How fast it climbs, as a share
+## of the river's speed there ...
+@export_range(0.0, 1.5, 0.05) var river_end_rise: float = 0.8
+## ... how far out from the wall it starts turning upward (feet) ...
+@export_range(50.0, 2000.0, 10.0) var river_end_reach_ft: float = 300.0
+## ... and how far past the rim it runs on over the top before it's spent
+## (feet).
+@export_range(50.0, 5000.0, 10.0) var river_end_spill_ft: float = 700.0
 ## FLOOR WIND: under a canyon's river the air doesn't go still - it keeps
 ## flowing the same way, slower, all the way down to the canyon floor. This
 ## is the share of the river's speed that reaches the floor (0 = calm under
@@ -347,6 +357,27 @@ var sun: DirectionalLight3D = null
 @export_range(0.0, 1.5, 0.05) var base_swirl: float = 0.6
 ## ... and how far behind the rock its two legs last, in rock-widths.
 @export_range(0.5, 12.0, 0.5) var base_swirl_length: float = 4.0
+
+## FINS (long, thin rock - straight, angled or curved, the way a curved one
+## is several short straight pieces): near a fin's faces the air turns to
+## run along it, like water along a boat's keel - so a fin angled across the
+## wind bends the air sideways, and a field of them throws the fast lines
+## diagonally. How much the air near a fin turns to follow it (1 = fully,
+## right at its face) ...
+@export_range(0.0, 1.0, 0.05) var fin_turning: float = 0.8
+## ... and how far from its face that turning reaches (feet; it fades out
+## over about this distance).
+@export_range(5.0, 400.0, 5.0) var fin_turn_reach_ft: float = 50.0
+## Behind a fin (in its shadow, across the wind), the air is calm: how calm
+## right behind it (1 = still) ...
+@export_range(0.0, 1.0, 0.05) var fin_wake_calm: float = 0.6
+## ... and how far behind it the calm lasts, in fin-widths (its width across
+## the wind).
+@export_range(0.5, 12.0, 0.5) var fin_wake_length: float = 3.0
+## The air piling up against a fin's windward face climbs it and goes over
+## the top: how fast (as a share of the air's speed) for a fin square
+## across the wind, near its top.
+@export_range(0.0, 1.0, 0.05) var fin_upwash: float = 0.35
 
 @export_group("Mountain waves")
 ## Strong wind blowing across a mountain range sets the air bouncing behind
@@ -693,6 +724,7 @@ func _shape(pos_ft: Vector3, ground: float, full: Vector3, main: Vector3) -> Vec
 	# All of it parts round the spires.
 	if spire_flow:
 		var bent := _around_spires(pos_ft, Vector3(flat.x, up, flat.z), ground)
+		bent = _around_fins(pos_ft, bent)
 		flat = Vector3(bent.x, 0.0, bent.z)
 		up = bent.y
 	return Vector4(flat.x, main.y + up, flat.z, last_rough)
@@ -914,7 +946,109 @@ func river_flow_at(pos_ft: Vector3) -> Vector3:
 	var v := rivers_at(pos_ft)
 	if spire_flow and v != Vector3.ZERO:
 		v = _around_spires(pos_ft, v)
+		v = _around_fins(pos_ft, v)
 	return v
+
+
+var _fin_cells := {}
+var _fin_cells_built := false
+const FIN_CELL_FT := 500.0
+
+
+## The fins whose effect on the air could reach this point (sorted once into
+## squares 500 ft across, by how far their wakes reach).
+func _fins_near(p: Vector2) -> Array:
+	if not _fin_cells_built:
+		_fin_cells_built = true
+		for fin in _land_features().get("fins", []):
+			var a: Vector2 = fin.a
+			var b: Vector2 = fin.b
+			var c := (a + b) * 0.5
+			var width := a.distance_to(b) + 2.0 * float(fin.half_ft)
+			var reach := width * 0.5 + maxf(fin_turn_reach_ft * 3.0, fin_wake_length * width) + crowd_reach_ft * 0.5
+			for cz in range(floori((c.y - reach) / FIN_CELL_FT), floori((c.y + reach) / FIN_CELL_FT) + 1):
+				for cx in range(floori((c.x - reach) / FIN_CELL_FT), floori((c.x + reach) / FIN_CELL_FT) + 1):
+					var key := Vector2i(cx, cz)
+					if not _fin_cells.has(key):
+						_fin_cells[key] = []
+					_fin_cells[key].append(fin)
+	return _fin_cells.get(Vector2i(floori(p.x / FIN_CELL_FT), floori(p.y / FIN_CELL_FT)), [])
+
+
+## Bends the air (this velocity, at this point) round any fin it's near -
+## see the Fin settings: along their faces, calm behind them, through the
+## gaps between them faster, up their windward faces near the top.
+func _around_fins(pos_ft: Vector3, v: Vector3) -> Vector3:
+	var p := Vector2(pos_ft.x, pos_ft.z)
+	var fins: Array = _fins_near(p)
+	if fins.is_empty():
+		return v
+	var flat := Vector2(v.x, v.z)
+	var U := flat.length()
+	if U < 0.5:
+		return v
+	var e := flat / U
+	var n := Vector2(-e.y, e.x)
+	var turn_to := Vector2.ZERO
+	var turn_most := 0.0
+	var calm := 0.0
+	var blocked := 0.0
+	var up := 0.0
+	for fin in fins:
+		var top: float = fin.top_ft
+		if pos_ft.y > top + 80.0:
+			continue
+		var a: Vector2 = fin.a
+		var b: Vector2 = fin.b
+		var half: float = fin.half_ft
+		var ab := b - a
+		var L := ab.length()
+		if L < 0.01:
+			continue
+		var t := ab / L
+		var c := a + t * clampf((p - a).dot(t), 0.0, L)
+		var d := p.distance_to(c) - half       # from its face (negative inside)
+		if d < 0.0 and pos_ft.y < top:
+			# (Inside the rock.)
+			return Vector3.ZERO
+		# How much of it there is at this height (fading out just above its top).
+		var hk := 1.0 - smoothstep(top - 20.0, top + 50.0, pos_ft.y)
+		if hk <= 0.0:
+			continue
+		var mid := (a + b) * 0.5
+		var rel := p - mid
+		var x := rel.dot(e)       # downwind of its middle
+		var y := rel.dot(n)       # across the wind
+		var square := absf(t.dot(n))   # 1 = square across the wind, 0 = along it
+		var across_half := square * L * 0.5 + half
+		var along_half := (1.0 - square) * L * 0.5 + half
+		# Rock in the cross-section here (for the gaps between them).
+		if absf(x) < along_half:
+			blocked += 2.0 * across_half * hk
+		# Near its faces the air turns to run along it: the way along it
+		# closest to the wind's (for one square across, toward its nearer end).
+		var k := exp(-maxf(d, 0.0) / fin_turn_reach_ft) * hk
+		var lean := t.dot(e) * 2.0 + rel.dot(t) / maxf(L * 0.5, 1.0) * square
+		var along_dir := t if lean >= 0.0 else -t
+		turn_to += along_dir * k
+		turn_most = maxf(turn_most, k)
+		# Behind it, in its shadow: calm.
+		if x > -along_half * 0.5:
+			var spread := across_half * (1.0 + maxf(x, 0.0) / (8.0 * across_half))
+			var shade := 1.0 - smoothstep(spread * 0.7, spread * 1.1, absf(y))
+			var behind := smoothstep(-along_half * 0.5, along_half, x)
+			calm = maxf(calm, fin_wake_calm * exp(-maxf(x, 0.0) / (fin_wake_length * 2.0 * across_half)) * shade * behind * hk)
+		# Up its windward face near the top (more the squarer it stands).
+		if x < 0.0 and fin_upwash > 0.0:
+			up += fin_upwash * U * square * exp(-maxf(d, 0.0) / 60.0) * smoothstep(top - 250.0, top - 20.0, pos_ft.y) * (1.0 - smoothstep(top, top + 60.0, pos_ft.y))
+	var dir := e
+	if turn_most > 0.0 and turn_to.length() > 0.001:
+		dir = e.lerp(turn_to.normalized(), clampf(turn_most * fin_turning, 0.0, 1.0)).normalized()
+	# Through the gaps: the same air has to get past (see Gap Squeeze).
+	var open := clampf(1.0 - blocked / (2.0 * crowd_reach_ft), 0.3, 1.0)
+	var squeeze := 1.0 + gap_squeeze * (1.0 / open - 1.0)
+	var out := dir * U * squeeze * (1.0 - calm)
+	return Vector3(out.x, v.y + up, out.y)
 
 
 var _post_cells := {}
@@ -1208,7 +1342,47 @@ func _flip_jets(pos_ft: Vector3, p: Vector2, v: Vector3, arriving: float) -> Vec
 ## height under the point if it's already known, to save looking it up.)
 func rivers_at(pos_ft: Vector3, ground_ft: float = NAN) -> Vector3:
 	var info := river_info(pos_ft, ground_ft)
-	return info[0]
+	var v: Vector3 = info[0]
+	if enabled and air_rivers and river_end_rise > 0.0:
+		v = _river_ends_at(pos_ft, v)
+	return v
+
+
+## A river that runs into a dead end (see River End Rise): coming up to the
+## head wall, its air turns upward and climbs the wall; at the rim it bends
+## flat again and runs on over the top, fading. (Rivers say where they end
+## with an "end": {at (the wall's foot, feet), way (the river's direction
+## there), half_width_ft, floor_ft, rim_ft, speed_mph}.)
+func _river_ends_at(pos_ft: Vector3, v: Vector3) -> Vector3:
+	for r in _land_features().get("rivers", []):
+		if not r.has("end"):
+			continue
+		var en: Dictionary = r.end
+		var way: Vector2 = en.way
+		var rel: Vector2 = Vector2(pos_ft.x, pos_ft.z) - (en.at as Vector2)
+		var s := rel.dot(way)          # past the wall's foot (+) or short of it (-)
+		var u := rel.dot(Vector2(-way.y, way.x)) / float(en.half_width_ft)
+		if absf(u) > 1.0 or s < -river_end_reach_ft or s > river_end_spill_ft:
+			continue
+		var ku := 1.0 - smoothstep(0.5, 1.0, absf(u))
+		var V: float = float(en.speed_mph) * MPH * river_strength * river_end_rise * ku
+		var rim: float = en.rim_ft
+		var over := pos_ft.y - rim
+		# How close to the wall (0 = just starting to turn, 1 = at it).
+		var near := smoothstep(-river_end_reach_ft, 0.0, s)
+		# The river's own flow turns upward as it nears the wall ...
+		var flat := Vector2(v.x, v.z) * (1.0 - near * ku)
+		# ... and climbs, from just off the floor to the rim (and a little
+		# above it, fading), hugging the wall past its foot.
+		var rise := V * near * smoothstep(float(en.floor_ft), float(en.floor_ft) + 40.0, pos_ft.y)
+		if over > 0.0:
+			rise *= exp(-over / 150.0)
+		if s > 0.0:
+			rise *= exp(-s / 80.0)
+		# Over the rim it bends flat and runs on over the top.
+		var spill := V * near * smoothstep(-40.0, 80.0, over) * exp(-maxf(over, 0.0) / 300.0) * (1.0 - smoothstep(0.0, river_end_spill_ft, s))
+		v = Vector3(flat.x + way.x * spill, v.y + rise, flat.y + way.y * spill)
+	return v
 
 
 ## Where a point is in the air rivers: [flow (feet per second), which river

@@ -23,6 +23,7 @@ const FlightScript := preload("res://scripts/flight.gd")
 const TouchControlsScript := preload("res://scripts/touch_controls.gd")
 const TargetingScript := preload("res://scripts/targeting.gd")
 const WorldTerrainScript := preload("res://scripts/world_terrain.gd")
+const DensityLegScript := preload("res://scripts/density_leg.gd")
 const AttitudeIndicatorScript := preload("res://scripts/attitude_indicator.gd")
 const WindFieldScript := preload("res://scripts/wind_field.gd")
 const WindStreaksScript := preload("res://scripts/wind_streaks.gd")
@@ -46,9 +47,10 @@ var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
 var pen               # a PenControls (see scripts/pen_controls.gd)
 var slide_field       # a PenField (see scripts/pen_field.gd)
 var tilt_field        # a PenField
-## Which land to fly over: the original test hills, or the plateau trial
-## (the cracked plateau, canyon, valley and lake - see trial_land.gd).
-@export_enum("Test hills", "Plateau trial") var land: int = 0
+## Which land to fly over: the original test hills, the plateau trial
+## (the cracked plateau, canyon, valley and lake - see trial_land.gd), or the
+## canyon leg built from a density field (see density_leg.gd).
+@export_enum("Test hills", "Plateau trial", "Canyon leg (density field)") var land: int = 0
 ## On the plateau trial, how high above the rim he starts (feet). He starts
 ## at the head of the main crack, facing down the canyon.
 @export_range(10.0, 3000.0, 10.0) var trial_start_height_ft: float = 120.0
@@ -84,8 +86,11 @@ func _ready() -> void:
 	rig.name = "DragonRig"
 	add_child(rig)
 	# Terrain3D keeps its physics collision switched on around the dragon.
-	if world_terrain.has_terrain():
+	if world_terrain.has_terrain() and world_terrain.terrain != null:
 		world_terrain.terrain.collision_target = rig
+	# The canyon leg runs the way he starts out facing.
+	if land == 2:
+		world_terrain.face(rig.get_forward_world())
 	breath = DragonBreath.new()
 	breath.name = "DragonBreath"
 	breath.terrain = world_terrain   # fireballs stop when they hit the ground
@@ -100,7 +105,7 @@ func _ready() -> void:
 	flight.rig = rig
 	flight.pen = pen
 	flight.terrain = world_terrain
-	if land == 1:
+	if land == 1 or land == 2:
 		flight.start_height_ft = trial_start_height_ft
 	add_child(flight)
 	# The wind, the streaks that show its rising and sinking currents close
@@ -111,6 +116,11 @@ func _ready() -> void:
 	wind.name = "Wind"
 	wind.terrain = world_terrain
 	add_child(wind)
+	# On the canyon leg, the main wind blows at his back, up the canyon. (A
+	# wind blowing FROM compass angle a moves toward (sin a, -cos a).)
+	if land == 2:
+		var fw: Vector3 = rig.get_forward_world()
+		wind.wind_from_deg = fposmod(rad_to_deg(atan2(fw.x, -fw.z)), 360.0)
 	flight.wind_field = wind
 	wind.focus = rig   # reads the land around him ahead of time
 	wind.sun = sun_light   # thermals favour slopes facing the sun
@@ -449,10 +459,15 @@ func _make_world() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 600.0
 	add_child(sun)
-	# The land: hills and mountains (Terrain3D), about 5 miles across.
-	world_terrain = WorldTerrainScript.new()
-	world_terrain.name = "WorldTerrain"
-	world_terrain.land_kind = land
+	# The land: hills and mountains (Terrain3D), about 5 miles across - or
+	# the canyon leg, built from a density field.
+	if land == 2:
+		world_terrain = DensityLegScript.new()
+		world_terrain.name = "CanyonLeg"
+	else:
+		world_terrain = WorldTerrainScript.new()
+		world_terrain.name = "WorldTerrain"
+		world_terrain.land_kind = land
 	add_child(world_terrain)
 	world_terrain.build(null)
 	# Beyond the land: a huge checkered plane (each square 100 ft) so speed

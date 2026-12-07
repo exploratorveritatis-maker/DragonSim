@@ -1672,6 +1672,7 @@ func _hit_parts(f: Frame) -> bool:
 	var shift := position_ft - _placed_at_ft
 	var turning := f.body_right * spin.x + f.body_up * spin.y + f.body_fwd * spin.z
 	var has_land: bool = terrain.has_terrain()
+	var has_field: bool = terrain.has_method("solid_push")
 	# Where each marker is; and whether any sky obstacle is near enough to
 	# reach at all (one check for his whole body, so the markers usually
 	# don't each look through every obstacle).
@@ -1684,6 +1685,10 @@ func _hit_parts(f: Frame) -> bool:
 	var has_obstacles: bool = "obstacles" in terrain and not terrain.obstacles.is_empty() \
 			and terrain.obstacle_push(position_ft, reach_most + 10.0) != Vector3.ZERO
 	var shift0 := shift
+	# (Density-field land: if his middle is further from all rock than his
+	# furthest marker reaches, nothing can be touching.)
+	if has_field and terrain.distance_ft(position_ft) > reach_most + 8.0:
+		return true
 	for i in _parts.size():
 		var part: Dictionary = _parts[i]
 		var kind: String = part.kind
@@ -1691,12 +1696,18 @@ func _hit_parts(f: Frame) -> bool:
 		var p: Vector3 = spots[i] + (shift - shift0)
 		var radius := _part_value(kind, head_hit_radius_ft, hand_hit_radius_ft, foot_hit_radius_ft, wingtip_hit_radius_ft)
 		var push := Vector3.ZERO
-		if has_obstacles:
+		if has_field:
+			# (Land built from a density field knows exactly how far each
+			# point is from its rock - walls, ledges, overhangs and all.)
+			push = terrain.solid_push(p, radius)
+			if push.normalized().y > 0.7 and (kind == "foot" or on_ground):
+				push = Vector3.ZERO
+		elif has_obstacles:
 			push = terrain.obstacle_push(p, radius)
 			# (An island's or arch's top is ground too: see below.)
 			if push.normalized().y > 0.7 and (kind == "foot" or on_ground):
 				push = Vector3.ZERO
-		if has_land:
+		if has_land and not has_field:
 			var h: float = terrain.height_ft_at(p)
 			if p.y < h + radius:
 				var ln: Vector3 = terrain.normal_at(p)
