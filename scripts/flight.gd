@@ -1417,7 +1417,8 @@ func _steering(f: Frame) -> Vector2:
 	# default banking there does NOT turn him by itself, so he can roll onto
 	# his side to thread a gap without swinging off his line. Turning is the
 	# rudder, the pivot, or banking and pulling.)
-	var coord := steer_coordination if f.holding else (direct_turn_with_bank * steer_coordination if pen.direct_steer and not on_ground and _hang < 0.5 else 0.0)
+	var bank_turns: float = pen.direct_turn_share if pen.direct_turn_share >= 0.0 else direct_turn_with_bank
+	var coord := steer_coordination if f.holding else (bank_turns * steer_coordination if pen.direct_steer and not on_ground and _hang < 0.5 else 0.0)
 	if coord > 0.0 and absf(lean_deg) < 80.0:
 		var omega := clampf(G * tan(deg_to_rad(lean_deg)) / maxf(f.speed, 15.0), -2.0, 2.0) * coord
 		var spin_world := Vector3.UP * -omega

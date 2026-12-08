@@ -104,9 +104,14 @@ var editing := false:
 @export_group("Stick layout")
 ## Which stick layout flies him (switch it in the game too: LAYOUT, then the
 ## "Sticks:" button):
-##   TILT STEERING - the left stick asks for a turn or climb and the game
-##     banks and pitches him for it; the right stick is the accelerator (up)
-##     and brake (down), sideways a gentle tail turn.
+##   TILT STEERING - the left stick moves HIM: back and forward pitch his
+##     nose up and down along his own wings' line (so pulling back while
+##     banked tightens the turn), sideways banks him - the farther, the
+##     steeper (up to Tilt Max Bank Deg) - and he turns because he's
+##     banked. Let go and his wings level; his nose stays where it is. The
+##     right stick is the accelerator (up) and brake (down), sideways the
+##     tail (yaw). (Tilt Steers Directly off: the old way, where the left
+##     stick picked a direction and the game flew him there.)
 ##   WINGS AND TAIL - the right stick is his WINGS: up tucks both
 ##     (narrower, faster, sinks), down flares both (the brake); sideways
 ##     rolls him, and down to a side flares just that wing (a pivot, a
@@ -126,6 +131,21 @@ var editing := false:
 ## him, and the wind and currents carry him past it. (The Glide button still
 ## stops his flapping.)
 @export_enum("Tilt steering", "Wings and tail", "One stick per wing") var stick_layout: int = 0
+## Tilt steering: on, the left stick moves the dragon himself (see Stick
+## Layout). Off: the old way - it picked a direction against the horizon
+## and the game flew him there (pulling back always meant "climb", however
+## he was banked).
+@export var tilt_steers_directly := true
+## Tilt steering: how far he banks with the left stick pushed fully to the
+## side (degrees). Half way out banks half as far.
+@export_range(10.0, 90.0, 1.0) var tilt_max_bank_deg: float = 75.0
+## Tilt steering: how hard his wings roll him toward the bank you're asking
+## for (1 = as hard as the levelling after a roll). Higher = snappier banks.
+@export_range(0.1, 3.0, 0.05) var tilt_bank_strength: float = 1.0
+## Tilt steering: how much banking turns him (his body swings round with the
+## turn his tilted lift makes). 1 = fully, like a bird; 0 = banking alone
+## doesn't swing him round.
+@export_range(0.0, 1.0, 0.05) var tilt_turn_with_bank: float = 1.0
 ## The speed he flaps to on his own in the two new layouts (mph).
 @export_range(10.0, 110.0, 1.0) var base_speed_mph: float = 50.0
 ## One stick per wing: hold only one stick and it moves both wings.
@@ -549,6 +569,7 @@ func _process(delta: float) -> void:
 		pen.direct_steer = false
 		pen.direct_wings = false
 		pen.direct_head_yaw = 0.0
+		pen.direct_turn_share = -1.0
 		# Left stick: nose up/down and bank (the pen's tilt: + y = nose down).
 		tilt = Vector2(l.x, -nose_up)
 		# Right stick up = accelerator, down = brake; centered = keep speed.
@@ -637,6 +658,28 @@ func _process(delta: float) -> void:
 				_left_side_locked = false
 			elif not (_level_left > 0.0):
 				tilt.x = 0.0
+		if tilt_steers_directly:
+			# DIRECT: the sticks move him, not a target direction. Pitch:
+			# his wings pitch him along his own wings' line, as hard as the
+			# stick is pulled. Bank: his wings roll him toward the bank the
+			# stick asks for (judged a moment ahead, so he settles on it
+			# instead of swinging past) - centred, that's wings level.
+			# (Right after a corkscrew, and while the left stick is locked
+			# out, the bank asked for is level.)
+			pen.direct_steer = true
+			pen.direct_wings = false
+			pen.direct_head_yaw = 0.0
+			pen.direct_turn_share = tilt_turn_with_bank
+			var bank_stick := 0.0 if (_left_side_locked or _level_firm) else l.x
+			var ahead: float = flight.lean_deg + rad_to_deg(flight.spin.z) * level_out_lookahead
+			var roll_cmd := clampf((bank_stick * tilt_max_bank_deg - ahead) / level_out_full_bank_degrees, -1.0, 1.0) * tilt_bank_strength
+			if absf(flight.lean_deg) < 3.0 and absf(flight.spin.z) < 0.35:
+				_level_firm = false
+			pen.direct_pitch = 0.0 if roll_side != 0 else clampf(nose_up, -1.0, 1.0)
+			pen.direct_roll = 0.0 if roll_side != 0 else clampf(roll_cmd, -1.0, 1.0)
+			tilt = Vector2.ZERO
+		else:
+			pen.direct_turn_share = -1.0
 	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0 or _hovering or (not pen.on_ground and _cruise_mph >= 0.0)
 	pen.pen_touching = active
 	pen.pen_pressure = pressure if active else 0.0

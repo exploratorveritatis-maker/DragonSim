@@ -74,6 +74,10 @@ var tail_yaw := 0.0
 var direct_steer := false
 var direct_pitch := 0.0
 var direct_roll := 0.0
+## (Touch sticks, direct layouts:) how much banking swings him round with
+## his turn, for the layout in use (0 to 1); -1 = use Flight's Direct Turn
+## With Bank.
+var direct_turn_share := -1.0
 var direct_wings := false
 var direct_wing_l := 0.0
 var direct_wing_r := 0.0
