@@ -589,7 +589,13 @@ func _process(delta: float) -> void:
 		# a sharper turn that costs speed.
 		yaw = r.x
 		if brake > 0.0:
-			slide = Vector2(r.x, -brake)
+			# (The back part is moved past the pen's own slide dead zone, so
+			# any brake at all reads as braking there too. Before, a little
+			# pull back with the stick hard to the side fell inside that dead
+			# zone: the pen saw only the sideways part, which FOLDS the
+			# inside wing - and he rolled onto his side, about 85 degrees.)
+			var back: float = pen.slide_dead_zone + brake * (pen.slide_full_reach - pen.slide_dead_zone)
+			slide = Vector2(r.x, -back)
 		elif not _hovering and flight != null:
 			# Nose down steeply: tuck for the dive (see Dive tuck). Past Dive
 			# Stop Flapping At he stops beating, and the speed he keeps follows

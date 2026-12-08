@@ -22,59 +22,22 @@ func _ready() -> void:
 	# Tilt steering, three things you reported:
 	sticks.stick_layout = 0
 	var pull := -1.0 if sticks.invert_pitch else 1.0   # left stick y for nose up
-	# A. Right stick sideways (the tail) from level flight at 50 mph.
-	for amount in [0.6, 1.0]:
+	# A. Right stick all the way to the side, with a little to a lot of pull
+	# back on it (the brake), from level flight at 50 mph.
+	for rv in [Vector2(1.0, 0.0), Vector2(1.0, -0.1), Vector2(1.0, -0.2), Vector2(1.0, -0.4), Vector2(0.9, -0.4)]:
 		_start()
 		var h0: float = fl.heading_deg
-		var row := "A. Right stick %.0f%% right, level at 50 mph:" % (amount * 100.0)
+		var row := "A. Right stick (%.1f, %.1f), level at 50 mph:" % [rv.x, rv.y]
 		var t := 0.0
 		var next := 0.5
 		while t < 3.0:
-			_hold(Vector2.ZERO, Vector2(amount, 0.0), false, true)
+			_hold(Vector2.ZERO, rv, false, true)
 			await get_tree().process_frame
 			t += minf(get_process_delta_time(), 0.05)
 			if t >= next:
 				next += 0.5
-				row += " %.1fs lean %.0f turn %+.0f," % [t, fl.lean_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0)]
+				row += " %.1fs lean %.0f turn %+.0f speed %.0f wings L %.2f R %.2f," % [t, fl.lean_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0), fl.velocity.length() / MPH, fl.rig._wing_l, fl.rig._wing_r]
 		lines.append(row)
-	# B. A steep dive, then the left stick pulled fully back to pull out.
-	for trial in [[60.0, 4.0], [60.0, 6.0], [60.0, 8.0], [100.0, 4.0], [100.0, 6.0], [100.0, 8.0]]:
-		var mph: float = trial[0]
-		fl.pitch_power = trial[1]
-		_start()
-		fl.attitude = Basis(Vector3(1, 0, 0), deg_to_rad(60.0))
-		fl.velocity = (fl.attitude * Vector3(0, 0, 1)) * mph * MPH
-		var y0: float = fl.position_ft.y
-		var row := "B. Dive 60 deg at %.0f mph, full pull, Pitch Power %.0f:" % [mph, fl.pitch_power]
-		var t := 0.0
-		var next := 0.25
-		var levelled := -1.0
-		while t < 2.5:
-			_hold(Vector2(0.0, pull), Vector2.ZERO, true, false)
-			await get_tree().process_frame
-			t += minf(get_process_delta_time(), 0.05)
-			if t >= next:
-				next += 0.25
-				pass
-			if levelled < 0.0 and fl.velocity.y >= 0.0:
-				levelled = t
-				row += " [PATH LEVEL at %.2f s, %.0f ft lower]" % [t, y0 - fl.position_ft.y]
-		lines.append(row)
-	fl.pitch_power = 6.0
-	# C. Full pull from level for 4 s (a steep climb), then full push for 3 s.
-	_start()
-	var rowc := "C. Full pull 4 s then full push 3 s, from level at 50 mph:"
-	lines.append(rowc)
-	var tc := 0.0
-	var nextc := 0.0
-	while tc < 7.0:
-		_hold(Vector2(0.0, pull if tc < 4.0 else -pull), Vector2.ZERO, true, false)
-		await get_tree().process_frame
-		tc += minf(get_process_delta_time(), 0.05)
-		if tc >= nextc:
-			nextc += 0.25
-			var held := rad_to_deg(asin(clampf(fl._hold_d.y, -1.0, 1.0)))
-			lines.append("  %.2f s (%s): pitch %.0f, held %.0f, speed %.0f mph, climb %+.0f ft/s, lean %.0f, aoa %.0f, pitch asked %.2f" % [tc, "pull" if tc < 4.0 else "push", fl.pitch_deg, held, fl.velocity.length() / MPH, fl.velocity.y, fl.lean_deg, fl.angle_of_attack, fl.pen.pitch_work])
 	var file := FileAccess.open("res://tests/controls_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()
