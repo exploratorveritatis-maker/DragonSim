@@ -149,16 +149,19 @@ var editing := false:
 ## Tilt steering: how fast the left stick rolls him, pushed fully to the
 ## side (1 = his wings' hardest roll). Lower = gentler, easier to stop where
 ## you want.
-@export_range(0.05, 1.0, 0.05) var tilt_roll_strength: float = 0.5
+@export_range(0.05, 1.0, 0.05) var tilt_roll_strength: float = 1.0
 ## Tilt steering: how the roll builds as you push sideways: 1 = evenly;
 ## higher = more of the stick's travel is spent on slow rolling (fine
 ## control), with the fast roll near the edge.
-@export_range(1.0, 4.0, 0.1) var tilt_roll_curve: float = 1.5
+@export_range(1.0, 4.0, 0.1) var tilt_roll_curve: float = 1.2
 ## Tilt steering: let go of the left stick (centred) and he rolls himself
 ## back to wings-level. While you're still pulling or pushing it, he keeps
 ## his roll, so you can roll in and then pull straight back through the
 ## turn. Off: he always stays at whatever roll he's at.
 @export var tilt_level_when_released := true
+## Tilt steering: how hard he rolls himself back to level when you let go
+## (1 = his wings' hardest roll). Lower = a gentler return.
+@export_range(0.1, 1.0, 0.05) var tilt_level_strength: float = 1.0
 ## Tilt steering: how much banking turns him (his body swings round with the
 ## turn his tilted lift makes). 1 = fully, like a bird; 0 = banking alone
 ## doesn't swing him round.
@@ -699,7 +702,7 @@ func _process(delta: float) -> void:
 				# (judged a moment ahead). (Still pulling or pushing, he
 				# keeps his roll - so you can roll in, then pull straight
 				# back through the turn.)
-				roll_cmd = clampf(-ahead / level_out_full_bank_degrees, -1.0, 1.0) * level_strength
+				roll_cmd = clampf(-ahead / level_out_full_bank_degrees, -1.0, 1.0) * tilt_level_strength
 			else:
 				# Let go, staying put: just stop the roll.
 				roll_cmd = clampf(-rad_to_deg(flight.spin.z - flight._turn_ref.z) * level_out_lookahead / level_out_full_bank_degrees, -1.0, 1.0)
