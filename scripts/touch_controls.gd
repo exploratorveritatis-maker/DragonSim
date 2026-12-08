@@ -112,15 +112,16 @@ var editing := false:
 @export_group("Stick layout")
 ## Which stick layout flies him (switch it in the game too: LAYOUT, then the
 ## "Sticks:" button):
-##   TILT STEERING - the left stick moves HIM, relative to himself: left
-##     and right roll him (around his own body, for as long as you push;
-##     he stops short of rolling onto his back - Flight's Max Lean Deg -
-##     unless you corkscrew), up and down pitch his nose along his own
-##     wings' line, whatever his roll (banked, pulling back tightens the
-##     turn). He turns because he's banked. Let go sideways and his wings
-##     level (Tilt Level When Released); his nose stays where it is. The
-##     right stick is the accelerator (up) and brake (down), sideways the
-##     tail (yaw). (Tilt Steers Directly off: the old way, where the left
+##   TILT STEERING - the sticks move HIM, relative to himself. LEFT stick:
+##     up and down pitch his nose along his own wings' line, whatever his
+##     roll (banked, pulling back tightens the turn); sideways is the tail
+##     (yaw). RIGHT stick: sideways rolls him (around his own body, for as
+##     long as you push; he stops short of his back - Flight's Max Lean
+##     Deg - unless you corkscrew); up is the accelerator, down the brake.
+##     He turns because he's banked. Let go of the roll with the left
+##     stick centred too and his wings level (Tilt Level When Released);
+##     still pulling, he keeps his roll. His nose stays where it is. Both
+##     sticks hard the same way sideways: a corkscrew. (Tilt Steers Directly off: the old way, where the left
 ##     stick picked a direction and the game flew him there.)
 ##   WINGS AND TAIL - the right stick is his WINGS: up tucks both
 ##     (narrower, faster, sinks), down flares both (the brake); sideways
@@ -154,10 +155,11 @@ var editing := false:
 ## higher = more of the stick's travel is spent on slow rolling (fine
 ## control), with the fast roll near the edge.
 @export_range(1.0, 4.0, 0.1) var tilt_roll_curve: float = 1.2
-## Tilt steering: let go of the left stick (centred) and he rolls himself
-## back to wings-level. While you're still pulling or pushing it, he keeps
-## his roll, so you can roll in and then pull straight back through the
-## turn. Off: he always stays at whatever roll he's at.
+## Tilt steering: let go of the roll (right stick sideways) with the left
+## stick centred too, and he rolls himself back to wings-level. While
+## you're still pulling or pushing the left stick, he keeps his roll, so
+## you can roll in and then pull through the turn. Off: he always stays at
+## whatever roll he's at.
 @export var tilt_level_when_released := true
 ## Tilt steering: how hard he rolls himself back to level when you let go
 ## (1 = his wings' hardest roll). Lower = a gentler return.
@@ -178,7 +180,7 @@ var editing := false:
 ## this many times his lean (capped at the full roll speed). 8 = from 85
 ## degrees to level in about half a second.
 @export_range(1.0, 30.0, 0.5) var tilt_level_rate: float = 8.0
-## Snappy: how fast the tail (right stick sideways) swings him round, fully
+## Snappy: how fast the tail (left stick sideways) swings him round, fully
 ## pushed (degrees per second).
 @export_range(10.0, 360.0, 5.0) var tilt_tail_rate_dps: float = 60.0
 ## Tilt steering: how much banking turns him (his body swings round with the
@@ -437,7 +439,7 @@ var _rise_avg := 0.0            # his rising speed, smoothed over his wingbeats 
 var _level_left := 0.0          # seconds of levelling out left after a roll
 var _level_firm := false        # levelling after a corkscrew: the stick can't stop it until he's level
 var _level_firm_time := 0.0     # seconds spent on that firm levelling
-var _left_side_locked := false  # after a corkscrew: the left stick's sideways is ignored until it comes back toward the middle
+var _left_side_locked := false  # after a corkscrew: the roll stick's sideways is ignored until it comes back toward the middle
 
 
 func _ready() -> void:
@@ -652,7 +654,10 @@ func _process(delta: float) -> void:
 		# same time also flares that side's wing (the pen's back-and-to-the-
 		# side slide: the inside wing flares, the other opens toward glide),
 		# a sharper turn that costs speed.
-		yaw = r.x
+		# (Snappy direct Tilt steering: the tail is on the LEFT stick's
+		# sideways, the roll on the right's - see Stick Layout.)
+		var tail_x := l.x if tilt_steers_directly else r.x
+		yaw = tail_x
 		if brake > 0.0:
 			# (The back part is moved past the pen's own slide dead zone, so
 			# any brake at all reads as braking there too. Before, a little
@@ -660,7 +665,7 @@ func _process(delta: float) -> void:
 			# zone: the pen saw only the sideways part, which FOLDS the
 			# inside wing - and he rolled onto his side, about 85 degrees.)
 			var back: float = pen.slide_dead_zone + brake * (pen.slide_full_reach - pen.slide_dead_zone)
-			slide = Vector2(r.x, -back)
+			slide = Vector2(tail_x, -back)
 		elif not _hovering and flight != null:
 			# Nose down steeply: tuck for the dive (see Dive tuck). Past Dive
 			# Stop Flapping At he stops beating, and the speed he keeps follows
@@ -691,11 +696,13 @@ func _process(delta: float) -> void:
 			tilt = Vector2.ZERO
 		elif _level_left > 0.0:
 			tilt.x = _level_out(l.x, delta)
-		# After a corkscrew, the left stick still pushed over doesn't bank
-		# him straight back onto his side: its sideways part is ignored
-		# until you bring it back under Barrel Roll Rearm (then it's yours).
+		# After a corkscrew, the roll stick still pushed over (the right
+		# stick; the left in the old way) doesn't roll him straight back
+		# onto his side: its sideways part is ignored until you bring it
+		# back under Barrel Roll Rearm (then it's yours).
+		var roll_x := r.x if tilt_steers_directly else l.x
 		if _left_side_locked and roll_side == 0:
-			if absf(l.x) < barrel_roll_rearm:
+			if absf(roll_x) < barrel_roll_rearm:
 				_left_side_locked = false
 			elif not (_level_left > 0.0):
 				tilt.x = 0.0
@@ -712,14 +719,14 @@ func _process(delta: float) -> void:
 			pen.direct_wings = false
 			pen.direct_head_yaw = 0.0
 			pen.direct_turn_share = tilt_turn_with_bank
-			var roll_stick := 0.0 if (_left_side_locked or _level_firm) else l.x
+			var roll_stick := 0.0 if (_left_side_locked or _level_firm) else r.x
 			var ahead: float = flight.lean_deg + rad_to_deg(flight.spin.z) * level_out_lookahead
 			var roll_cmd := 0.0
 			if absf(roll_stick) > 0.0:
 				# Pushed: roll him that way, around his own body.
 				roll_cmd = signf(roll_stick) * pow(absf(roll_stick), tilt_roll_curve) * tilt_roll_strength
 			elif (tilt_level_when_released and absf(l.y) < 0.01) or _level_firm:
-				# Let go (the whole stick, centred): roll back to wings-level
+				# Roll let go, left stick centred too: roll back to wings-level
 				# (judged a moment ahead). (Still pulling or pushing, he
 				# keeps his roll - so you can roll in, then pull straight
 				# back through the turn.)
@@ -770,7 +777,7 @@ func _process(delta: float) -> void:
 				pen.roll_rate_target = deg_to_rad(roll_dps)
 				pen.pitch_rate_target = deg_to_rad(pitch_dps)
 				# (+ tail_yaw swings him right; his yaw spin + turns him left.)
-				pen.yaw_rate_target = -deg_to_rad(r.x * tilt_tail_rate_dps)
+				pen.yaw_rate_target = -deg_to_rad(l.x * tilt_tail_rate_dps)
 			tilt = Vector2.ZERO
 		else:
 			pen.direct_turn_share = -1.0
