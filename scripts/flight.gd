@@ -213,6 +213,10 @@ var flying := true
 @export_group("Turning forces")
 ## How hard full pen tilt back/forward pitches him, at gliding speed.
 @export_range(0.0, 20.0, 0.1) var pitch_power: float = 6.0
+## Snappy steering (Tilt steering): how quickly his roll and pitch reach the
+## speed the stick asks for, in seconds (about two thirds of the way there
+## in this time). 0.05 = a near-instant snap; higher = a heavier feel.
+@export_range(0.01, 0.5, 0.01) var rate_response_s: float = 0.05
 ## In a steep climb or dive (his path steeper than this, in degrees), the
 ## steering stops holding his nose back from stalling - it fades out over the
 ## next 20 degrees. Slow and nearly vertical, that guard kept you from pushing
@@ -1419,6 +1423,12 @@ func _steering(f: Frame) -> Vector2:
 	# rudder, the pivot, or banking and pulling.)
 	var bank_turns: float = pen.direct_turn_share if pen.direct_turn_share >= 0.0 else direct_turn_with_bank
 	var coord := steer_coordination if f.holding else (bank_turns * steer_coordination if pen.direct_steer and not on_ground and _hang < 0.5 else 0.0)
+	# (Direct steering: with his nose near straight up or down, "lean"
+	# against the horizon stops meaning anything, and turning him by it
+	# spun him round onto his back. It fades out over the last 20 degrees
+	# before Max Nose Deg.)
+	if pen.direct_steer and not f.holding:
+		coord *= clampf((max_nose_deg - absf(pitch_deg)) / 20.0, 0.0, 1.0)
 	if coord > 0.0 and absf(lean_deg) < 80.0:
 		var omega := clampf(G * tan(deg_to_rad(lean_deg)) / maxf(f.speed, 15.0), -2.0, 2.0) * coord
 		var spin_world := Vector3.UP * -omega
@@ -1651,6 +1661,20 @@ func _spin_and_turn(f: Frame, turn: Vector3) -> void:
 	# swing only, so he doesn't swing past level; rolling upright isn't slowed.)
 	turn.x -= spin.x * level_reset_damping * f.levelling
 	spin += turn * f.delta
+	# Snappy steering (Tilt steering): his roll and pitch go to the speeds
+	# the stick asks for almost at once - within Rate Response S - rather
+	# than building up through his wings. (On top of the turn his bank is
+	# already making, so a held bank still turns. Not in a corkscrew, on
+	# the ground, or hanging in a hover.)
+	if pen.direct_steer and pen.rate_steer and corkscrew_side == 0 and not on_ground and _hang < 0.5:
+		var k := 1.0 - exp(-f.delta / maxf(rate_response_s, 0.005))
+		spin.x = lerpf(spin.x, pen.pitch_rate_target + _turn_ref.x, k)
+		spin.z = lerpf(spin.z, pen.roll_rate_target + _turn_ref.z, k)
+		# (His yaw too, so the whole turn his bank makes is about straight
+		# up - with only its roll and pitch parts snapped and the yaw part
+		# lagging, the mismatch tipped him further over by itself while he
+		# pulled. Plus the tail's own yaw, from the right stick.)
+		spin.y = lerpf(spin.y, _turn_ref.y + pen.yaw_rate_target, k)
 	# Turn his body by the spin, about his own axes.
 	attitude = (Basis(f.body_right, spin.x * f.delta) * Basis(f.body_fwd, spin.z * f.delta) * Basis(f.body_up, spin.y * f.delta) * attitude).orthonormalized()
 	total_pitch_turn += rad_to_deg(spin.x * f.delta)

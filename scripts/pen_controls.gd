@@ -78,6 +78,14 @@ var direct_roll := 0.0
 ## his turn, for the layout in use (0 to 1); -1 = use Flight's Direct Turn
 ## With Bank.
 var direct_turn_share := -1.0
+## (Touch sticks, Tilt steering, snappy:) the roll and pitch speeds asked
+## for, radians per second about his own body (+ = roll right, nose up).
+## Flight gets him to them almost at once (Rate Response S) instead of
+## building them up through his wings.
+var rate_steer := false
+var roll_rate_target := 0.0
+var pitch_rate_target := 0.0
+var yaw_rate_target := 0.0
 var direct_wings := false
 var direct_wing_l := 0.0
 var direct_wing_r := 0.0

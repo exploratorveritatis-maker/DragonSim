@@ -25,8 +25,8 @@ func _ready() -> void:
 	# E. Tilt steering, direct. Each: what the sticks do, then every 0.5 s
 	# lean, nose, heading turned, climb (ft/s) and speed.
 	var plans := [
-		["roll half right 2 s", [[2.0, Vector2(0.5, 0.0)]]],
-		["roll full right 1.5 s, then let go 1.5 s", [[1.5, Vector2(1.0, 0.0)], [1.5, Vector2.INF]]],
+		["full pull from level 1.2 s, then let go 1 s", [[1.2, Vector2(0.0, pull)], [1.0, Vector2.INF]]],
+		["roll full right 0.8 s, then let go 1 s", [[0.8, Vector2(1.0, 0.0)], [1.0, Vector2.INF]]],
 	]
 	for plan in plans:
 		sticks.full_corners = not String(plan[0]).begins_with("OLD")
@@ -50,6 +50,20 @@ func _ready() -> void:
 					next += 0.1
 					row += " %.1fs lean %.0f nose %.0f turned %+.0f climb %+.0f speed %.0f," % [t, fl.lean_deg, fl.pitch_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0), fl.velocity.y, fl.velocity.length() / MPH]
 		lines.append(row)
+	# G. The tail: right stick full right 1.5 s, level at 50 mph.
+	_start()
+	var hg: float = fl.heading_deg
+	var rowg := "G. Right stick full right 1.5 s:"
+	var tg := 0.0
+	var nextg := 0.25
+	while tg < 1.5:
+		_hold(Vector2.ZERO, Vector2(1.0, 0.0), false, true)
+		await get_tree().process_frame
+		tg += minf(get_process_delta_time(), 0.05)
+		if tg >= nextg:
+			nextg += 0.25
+			rowg += " %.2fs turned %+.0f lean %.0f nose-vs-path %+.0f," % [tg, wrapf(fl.heading_deg - hg, -180.0, 180.0), fl.lean_deg, fl.angle_of_attack]
+	lines.append(rowg)
 	var file := FileAccess.open("res://tests/controls_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()

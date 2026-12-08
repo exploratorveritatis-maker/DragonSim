@@ -162,6 +162,25 @@ var editing := false:
 ## Tilt steering: how hard he rolls himself back to level when you let go
 ## (1 = his wings' hardest roll). Lower = a gentler return.
 @export_range(0.1, 1.0, 0.05) var tilt_level_strength: float = 1.0
+## Tilt steering, SNAPPY (on): the left stick sets how fast he rolls and
+## pitches directly, and he's at that speed almost at once (Flight's Rate
+## Response S) - no build-up, no drift when you stop. Off: the stick works
+## his wings and the speed builds up through them (Tilt Roll Strength,
+## Tilt Level Strength).
+@export var tilt_snappy := true
+## Snappy: roll speed with the stick fully to the side (degrees per
+## second). 270 = from level to his 85 degree stop in about a third of a
+## second.
+@export_range(30.0, 720.0, 10.0) var tilt_roll_rate_dps: float = 270.0
+## Snappy: pitch speed with the stick fully up or down (degrees per second).
+@export_range(30.0, 360.0, 10.0) var tilt_pitch_rate_dps: float = 150.0
+## Snappy: how fast he rolls back to level when you let go - each second,
+## this many times his lean (capped at the full roll speed). 8 = from 85
+## degrees to level in about half a second.
+@export_range(1.0, 30.0, 0.5) var tilt_level_rate: float = 8.0
+## Snappy: how fast the tail (right stick sideways) swings him round, fully
+## pushed (degrees per second).
+@export_range(10.0, 360.0, 5.0) var tilt_tail_rate_dps: float = 60.0
 ## Tilt steering: how much banking turns him (his body swings round with the
 ## turn his tilted lift makes). 1 = fully, like a bird; 0 = banking alone
 ## doesn't swing him round.
@@ -564,6 +583,7 @@ func _process(delta: float) -> void:
 	var yaw := 0.0
 	if pen.on_ground:
 		pen.direct_steer = false
+		pen.rate_steer = false
 		pen.direct_wings = false
 		pen.direct_head_yaw = 0.0
 		# On his feet: the right stick runs and turns him (the pen's slide),
@@ -590,6 +610,7 @@ func _process(delta: float) -> void:
 		pen.direct_wings = false
 		pen.direct_head_yaw = 0.0
 		pen.direct_turn_share = -1.0
+		pen.rate_steer = false
 		# Left stick: nose up/down and bank (the pen's tilt: + y = nose down).
 		tilt = Vector2(l.x, -nose_up)
 		# Right stick up = accelerator, down = brake; centered = keep speed.
@@ -710,9 +731,50 @@ func _process(delta: float) -> void:
 				_level_firm = false
 			pen.direct_pitch = 0.0 if roll_side != 0 else clampf(nose_up, -1.0, 1.0)
 			pen.direct_roll = 0.0 if roll_side != 0 else clampf(roll_cmd, -1.0, 1.0)
+			pen.rate_steer = tilt_snappy and roll_side == 0
+			if pen.rate_steer:
+				# SNAPPY: the speeds to roll and pitch at (Flight gets him
+				# there almost at once).
+				var lean: float = flight.lean_deg
+				# (With his nose near straight up or down, "lean" against
+				# the horizon stops meaning anything, so the levelling and
+				# the lean stop fade out there - over the last 20 degrees
+				# before his Max Nose.)
+				var lean_counts := clampf((flight.max_nose_deg - absf(flight.pitch_deg)) / 20.0, 0.0, 1.0)
+				var roll_dps := 0.0
+				if absf(roll_stick) > 0.0:
+					roll_dps = signf(roll_stick) * pow(absf(roll_stick), tilt_roll_curve) * tilt_roll_rate_dps
+				elif (tilt_level_when_released and absf(l.y) < 0.01) or _level_firm:
+					roll_dps = clampf(-lean * tilt_level_rate, -tilt_roll_rate_dps, tilt_roll_rate_dps) * lean_counts
+				# (His Max Lean stop: rolling further over slows to nothing
+				# over its last 15 degrees, so he can't go onto his back.)
+				var max_lean: float = flight.max_lean_deg
+				if roll_dps * lean > 0.0:
+					roll_dps *= lerpf(1.0, clampf((max_lean - absf(lean)) / 15.0, 0.0, 1.0), lean_counts)
+				# (Pulling hard in a bank tips him further over on its own;
+				# within 5 degrees of the stop, or past it, he's rolled
+				# firmly back so he stays short of it.)
+				if absf(lean) > max_lean - 5.0 and lean_counts > 0.0:
+					var back := -(absf(lean) - (max_lean - 5.0)) * 30.0
+					roll_dps = maxf(minf(roll_dps * signf(lean), back), -tilt_roll_rate_dps) * signf(lean)
+				var pitch_dps := clampf(nose_up, -1.0, 1.0) * tilt_pitch_rate_dps
+				# (His Max Nose stop: near wings-level, pitching further
+				# toward straight up or down slows to nothing over its last
+				# 15 degrees - no loops. Banked, the pull is a turn, so it
+				# isn't held back.)
+				var nose: float = flight.pitch_deg
+				var max_nose: float = flight.max_nose_deg
+				var level_share := clampf(cos(deg_to_rad(lean)), 0.0, 1.0)
+				if pitch_dps * nose > 0.0:
+					pitch_dps *= lerpf(1.0, clampf((max_nose - absf(nose)) / 15.0, 0.0, 1.0), level_share)
+				pen.roll_rate_target = deg_to_rad(roll_dps)
+				pen.pitch_rate_target = deg_to_rad(pitch_dps)
+				# (+ tail_yaw swings him right; his yaw spin + turns him left.)
+				pen.yaw_rate_target = -deg_to_rad(r.x * tilt_tail_rate_dps)
 			tilt = Vector2.ZERO
 		else:
 			pen.direct_turn_share = -1.0
+			pen.rate_steer = false
 	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0 or _hovering or (not pen.on_ground and _cruise_mph >= 0.0)
 	pen.pen_touching = active
 	pen.pen_pressure = pressure if active else 0.0
@@ -739,6 +801,7 @@ func _process(delta: float) -> void:
 ## Mph, or the brake and the hover when his wings are flared.
 func _direct_layout(l: Vector2, r: Vector2, nose_up: float, delta: float) -> Vector2:
 	pen.direct_steer = true
+	pen.rate_steer = false
 	var pitch := 0.0
 	var roll := 0.0
 	pen.tail_yaw = 0.0
