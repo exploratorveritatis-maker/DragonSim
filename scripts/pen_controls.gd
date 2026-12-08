@@ -15,7 +15,6 @@ extends Node
 ##                   and roll, and (Tilt steering) the roll / pitch / yaw
 ##                   speeds Flight snaps him to.
 ##   tail_yaw      - the tail as a rudder.
-##   phone_tilt    - the phone tipped (phone_tilt.gd): turns his head.
 ##
 ## Flight (flight.gd) works out what the air does with his wings and moves
 ## him. On his feet, pen_tilt and pen_slide run and turn him.
@@ -129,12 +128,6 @@ var pen_pressure := 0.0
 ## 1 (right), y = -1 (back, toward you) to 1 (forward, away from you).
 ## While touching this is the slide (wings); while hovering it turns the head.
 var pen_slide := Vector2.ZERO
-## How the PHONE itself is tilted (from its motion sensor), -1 to 1 on each
-## axis: x = tipped right (+) / left (-), y = top tipped away (+) / toward
-## you (-). 0, 0 = held at its normal angle. While flying, this turns his head
-## (and so the camera and his aim). Written by the phone reader, or by the
-## stand-in field in the Pose Test.
-var phone_tilt := Vector2.ZERO
 ## Which way the pen leans away from straight up: x = -1 (fully left) to
 ## 1 (fully right), y = -1 (fully back) to 1 (fully forward). 0, 0 = vertical.
 var pen_tilt := Vector2.ZERO
@@ -158,17 +151,6 @@ var pen_tilt := Vector2.ZERO
 ## side's wing flared and opens the other, to pivot that way.
 ## This is how strongly the side-to-side position does that. 0 = no roll.
 @export_range(0.0, 2.0, 0.05) var slide_side_strength: float = 1.0
-
-@export_group("Steering")
-@export_group("Phone tilt (head while flying)")
-## How far his head turns left/right with the phone fully tipped, in degrees.
-@export_range(0.0, 120.0, 1.0) var phone_head_max_turn: float = 60.0
-## How far his head tips down (phone top tipped away) and up (toward you).
-@export_range(0.0, 90.0, 1.0) var phone_head_max_down: float = 45.0
-@export_range(0.0, 90.0, 1.0) var phone_head_max_up: float = 45.0
-## Dead zone around the phone's normal angle, so ordinary hand wobble
-## doesn't swing his head.
-@export_range(0.0, 0.5, 0.01) var phone_dead_zone: float = 0.08
 
 @export_group("Hover (head and camera)")
 ## How far the head turns left or right with the hover spot at the side edge
@@ -281,7 +263,7 @@ func _process(delta: float) -> void:
 	_drive_pressure()
 	if pen_touching:
 		_drive_tilt(delta, true)
-		_drive_head_from_phone()
+		_drive_head_while_flying()
 	else:
 		_drive_head()
 		_drive_tilt(delta, false)  # hovering: wings relax, he keeps his angle
@@ -438,13 +420,12 @@ func _apply_tilt() -> void:
 	rig.global_transform = t
 
 
-## PHONE TILT -> head, while the pen is on the screen (flying). With the
-## phone at its normal angle he looks where he's flying.
-func _drive_head_from_phone() -> void:
-	var x := _past_dead_zone(phone_tilt.x, phone_dead_zone, 1.0)
-	var y := _past_dead_zone(phone_tilt.y, phone_dead_zone, 1.0)
-	rig.look_yaw_target = -x * phone_head_max_turn + direct_head_yaw
-	rig.look_pitch_target = -y * (phone_head_max_down if y > 0.0 else phone_head_max_up)
+## His head while the sticks fly him: he looks where he's flying, turned by
+## the stick layout's head turn if it has one (direct_head_yaw - Wings and
+## tail turns his head with the rudder).
+func _drive_head_while_flying() -> void:
+	rig.look_yaw_target = direct_head_yaw
+	rig.look_pitch_target = 0.0
 
 
 

@@ -349,13 +349,13 @@ func _record_flight(delta: float) -> void:
 		return
 	_log_timer = 0.1
 	var v: Vector3 = flight.velocity
-	_flight_log.append("t %6.1f | pen %s pressure %.3f tilt (%.2f, %.2f) slide (%.2f, %.2f) | wings asked L %.2f R %.2f shown L %.2f R %.2f stroke %.2f | work pitch %.2f roll %.2f | pitch %+.0f lean %+.0f spin %s | speed %d mph climb %+.0f ft/s height %d ft nose-vs-path %+.0f | hover %.2f ground %s | hang %.2f | head look yaw %+.0f pitch %+.0f (asked %+.0f, %+.0f) phone tilt (%.2f, %.2f) | fps %d" % [
+	_flight_log.append("t %6.1f | pen %s pressure %.3f tilt (%.2f, %.2f) slide (%.2f, %.2f) | wings asked L %.2f R %.2f shown L %.2f R %.2f stroke %.2f | work pitch %.2f roll %.2f | pitch %+.0f lean %+.0f spin %s | speed %d mph climb %+.0f ft/s height %d ft nose-vs-path %+.0f | hover %.2f ground %s | hang %.2f | head look yaw %+.0f pitch %+.0f (asked %+.0f, %+.0f) | fps %d" % [
 		_log_clock, "sticks" if pen.pen_touching else "let go", pen.pen_pressure, pen.pen_tilt.x, pen.pen_tilt.y, pen.pen_slide.x, pen.pen_slide.y,
 		rig.wing_left, rig.wing_right, rig._wing_l, rig._wing_r, rig._stroke, pen.pitch_work, pen.roll_work,
 		flight.pitch_deg, flight.lean_deg, flight.spin, int(v.length() / 1.46667), v.y, int(flight.position_ft.y), flight.angle_of_attack,
 		flight.hang_pose, flight.on_ground,
 		flight._hang,
-		rig._look_yaw, rig._look_pitch, rig.look_yaw_target, rig.look_pitch_target, pen.phone_tilt.x, pen.phone_tilt.y, Engine.get_frames_per_second()])
+		rig._look_yaw, rig._look_pitch, rig.look_yaw_target, rig.look_pitch_target, Engine.get_frames_per_second()])
 	while _flight_log.size() > 200:
 		_flight_log.pop_front()
 

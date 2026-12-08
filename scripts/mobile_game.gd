@@ -16,13 +16,10 @@ extends "res://scripts/pose_test.gd"
 ##                  so it's still there next time.
 ##   Readout        (top middle) - the flight readout, and the nose / bank dial.
 ##
-## Phone tilt: turns his head (phone_tilt.gd).
-##
 ## ON THE PC: the scene runs the same way; the mouse stands in for a thumb
 ## (hold the left button and drag for a stick).
 ## ---------------------------------------------------------------------------
 
-const PhoneTiltScript := preload("res://scripts/phone_tilt.gd")
 const TouchSticksScript := preload("res://scripts/touch_controls.gd")
 ## Where the layout (button spots, stick layout) is saved on the phone.
 const LAYOUT_FILE := "user://mobile_layout.cfg"
@@ -46,7 +43,6 @@ const LAYOUT_FILE := "user://mobile_layout.cfg"
 ## camera cut-out, rounded corners, the gesture bar).
 @export_range(0.0, 120.0, 2.0) var edge_gap: float = 16.0
 
-var phone_tilt      # reads the phone's tilt for his head (phone_tilt.gd)
 var sticks          # the touch sticks and breath button (touch_controls.gd)
 var _layout_choice_btn: Button
 var _layout_btn: Button
@@ -111,11 +107,6 @@ func _build_ui() -> void:
 	status.add_theme_constant_override("outline_size", 5)
 	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(status)
-	# The phone's tilt (his head).
-	phone_tilt = PhoneTiltScript.new()
-	phone_tilt.name = "PhoneTilt"
-	phone_tilt.pen = pen
-	add_child(phone_tilt)
 	# The touch sticks.
 	sticks = TouchSticksScript.new()
 	sticks.pen = pen
