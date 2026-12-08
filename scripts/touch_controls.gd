@@ -125,7 +125,7 @@ var editing := false:
 ## Base Speed Mph and holds it; tucking and diving go faster, flaring slows
 ## him, and the wind and currents carry him past it. (The Glide button still
 ## stops his flapping.)
-@export_enum("Tilt steering", "Wings and tail", "One stick per wing") var stick_layout: int = 1
+@export_enum("Tilt steering", "Wings and tail", "One stick per wing") var stick_layout: int = 0
 ## The speed he flaps to on his own in the two new layouts (mph).
 @export_range(10.0, 110.0, 1.0) var base_speed_mph: float = 50.0
 ## One stick per wing: hold only one stick and it moves both wings.

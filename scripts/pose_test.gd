@@ -31,6 +31,7 @@ const AirRiversScript := preload("res://scripts/air_rivers.gd")
 const SpeedLinesScript := preload("res://scripts/speed_lines.gd")
 const AirSightScript := preload("res://scripts/air_sight.gd")
 const GustOrbsScript := preload("res://scripts/gust_orbs.gd")
+const AirDustScript := preload("res://scripts/air_dust.gd")
 
 var rig: DragonRig
 var world_terrain      # the land (world_terrain.gd, using the Terrain3D add-on)
@@ -43,6 +44,7 @@ var dive_lines         # the orange lines showing his dive boost (speed_lines.gd
 var wind_lines         # the cyan lines showing his wind boost (speed_lines.gd)
 var air_sight          # the glows showing useful currents far around (air_sight.gd)
 var gust_orbs          # orbs of light tumbling at the fronts of gusts (gust_orbs.gd)
+var air_dust           # green and red dust in the good and bad air (air_dust.gd)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
 var pen               # a PenControls (see scripts/pen_controls.gd)
 var slide_field       # a PenField (see scripts/pen_field.gd)
@@ -59,6 +61,12 @@ var tilt_field        # a PenField
 ## rather than where flying gains, so the air rivers, the glows and the
 ## boost lines took over. Tick to bring them back.
 @export var show_drift_trails := false
+## On the plateau trial: green dust in the good air (jets, lift) and red
+## dust in the bad air (wakes, sinking, rough air) - see air_dust.gd.
+@export var show_air_dust := true
+## With the air dust showing, hide the older air glows (air_sight.gd), whose
+## colours would mix up with the dust's. Untick to see both.
+@export var dust_hides_glows := true
 
 var pen_label: Label
 var sun_light: DirectionalLight3D
@@ -160,6 +168,15 @@ func _ready() -> void:
 	air_sight.name = "AirSight"
 	air_sight.wind_field = wind
 	add_child(air_sight)
+	if show_air_dust and land == 1:
+		air_dust = AirDustScript.new()
+		air_dust.name = "AirDust"
+		air_dust.wind_field = wind
+		air_dust.terrain = world_terrain
+		add_child(air_dust)
+		if dust_hides_glows:
+			air_sight.visible = false
+			air_sight.set_process(false)
 	speed_lines = SpeedLinesScript.new()
 	speed_lines.name = "SpeedLines"
 	speed_lines.flight = flight
@@ -398,6 +415,11 @@ func _update_hud() -> void:
 		int(flight.heading_deg), int(round((shown - flight.wind_ft).length() / 1.46667)), flight.speed_change_mph_s, int(round(Vector2(shown.x, shown.z).length() / 1.46667)), int(flight.position_ft.y - flight.ground_here_ft - flight.hips_above_ground_ft),
 		int(round(shown.y)), int(flight.angle_of_attack), int(flight.lean_deg), int(flight.pitch_deg), state,
 		_stall_note(v) + _touchdown_note() + _hit_note()]
+	# (Frames per second, and the air dust's share of each frame, to check
+	# how the phone keeps up.)
+	hud.text += "   %d fps" % Engine.get_frames_per_second()
+	if air_dust != null:
+		hud.text += " (dust %.1f ms)" % air_dust.spent_ms
 
 
 ## What just hit the rock (for two seconds), so you can see which part it
