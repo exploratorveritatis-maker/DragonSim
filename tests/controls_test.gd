@@ -22,21 +22,47 @@ func _ready() -> void:
 	# Tilt steering, three things you reported:
 	sticks.stick_layout = 0
 	var pull := -1.0 if sticks.invert_pitch else 1.0   # left stick y for nose up
-	# A. Right stick all the way to the side, with a little to a lot of pull
-	# back on it (the brake), from level flight at 50 mph.
-	for rv in [Vector2(1.0, 0.0), Vector2(1.0, -0.1), Vector2(1.0, -0.2), Vector2(1.0, -0.4), Vector2(0.9, -0.4)]:
+	# A. Right stick sideways, with and without a pull back, level at 50 mph.
+	for rv in [Vector2(1.0, 0.0), Vector2(1.0, -0.2), Vector2(1.0, -0.4), Vector2(0.6, -1.0)]:
 		_start()
-		var h0: float = fl.heading_deg
-		var row := "A. Right stick (%.1f, %.1f), level at 50 mph:" % [rv.x, rv.y]
+		var row := "A. Right stick (%.1f, %.1f), level at 50 mph: most lean" % [rv.x, rv.y]
+		var most := 0.0
 		var t := 0.0
-		var next := 0.5
 		while t < 3.0:
 			_hold(Vector2.ZERO, rv, false, true)
 			await get_tree().process_frame
 			t += minf(get_process_delta_time(), 0.05)
+			if absf(fl.lean_deg) > absf(most):
+				most = fl.lean_deg
+		lines.append(row + " %.0f deg" % most)
+	# C. Full pull for 4 s (a steep, slow climb), then from there: push the
+	# nose down, roll (left stick sideways) or yaw (right stick sideways), for
+	# 2 s each.
+	for move in ["push", "roll", "yaw"]:
+		_start()
+		var t := 0.0
+		while t < 4.0:
+			_hold(Vector2(0.0, pull), Vector2.ZERO, true, false)
+			await get_tree().process_frame
+			t += minf(get_process_delta_time(), 0.05)
+		var p0: float = fl.pitch_deg
+		var l0: float = fl.lean_deg
+		var h0: float = fl.heading_deg
+		var row := "C. After 4 s full pull (pitch %.0f, speed %.0f mph), %s:" % [p0, fl.velocity.length() / MPH, move]
+		t = 0.0
+		var next := 0.5
+		while t < 2.0:
+			if move == "push":
+				_hold(Vector2(0.0, -pull), Vector2.ZERO, true, false)
+			elif move == "roll":
+				_hold(Vector2(1.0, 0.0), Vector2.ZERO, true, false)
+			else:
+				_hold(Vector2.ZERO, Vector2(1.0, 0.0), false, true)
+			await get_tree().process_frame
+			t += minf(get_process_delta_time(), 0.05)
 			if t >= next:
 				next += 0.5
-				row += " %.1fs lean %.0f turn %+.0f speed %.0f wings L %.2f R %.2f," % [t, fl.lean_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0), fl.velocity.length() / MPH, fl.rig._wing_l, fl.rig._wing_r]
+				row += " %.1fs pitch %.0f lean %.0f yaw %+.0f speed %.0f," % [t, fl.pitch_deg, fl.lean_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0), fl.velocity.length() / MPH]
 		lines.append(row)
 	var file := FileAccess.open("res://tests/controls_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))

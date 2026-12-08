@@ -89,6 +89,12 @@ var flying := true
 ## Steepest angle (degrees) between his nose and his path before the wings
 ## stall. Past this the lift falls away and he mushes or drops.
 @export_range(8.0, 45.0, 1.0) var stall_angle: float = 22.0
+## On: past the Stall Angle he turns and tilts his wings to keep meeting the
+## air at that angle, as a bird does, so his lift holds at its most instead
+## of falling away - no stall. (The air striking his spread wings flat-on,
+## falling or rising, still acts like a parachute.) Off: the lift falls away
+## past the stall angle, as before.
+@export var wings_keep_lift := true
 
 @export_group("Wing shape")
 ## Share of his lift left with the wings fully tucked (0 to 1).
@@ -285,6 +291,11 @@ var flying := true
 ## How much turning control his wingbeats give him when he's too slow for the
 ## air to do it (hovering, or just after a stall), compared with gliding speed.
 @export_range(0.0, 2.0, 0.05) var flapping_control: float = 0.6
+## The least turning control he ever has, compared with gliding speed (1 =
+## as much as gliding). He works his own wings, tail and body with his
+## muscles, so however slow or steep he gets, your pitch, roll and yaw still
+## work at least this well. 0 = control falls away when he's slow, as before.
+@export_range(0.0, 2.0, 0.05) var least_control: float = 1.0
 ## The most the speed can multiply the turning forces (so very fast flight
 ## doesn't become impossible to control).
 @export_range(1.0, 10.0, 0.5) var max_speed_effect: float = 3.0
@@ -1351,7 +1362,7 @@ func _wingbeat(f: Frame) -> void:
 func _steering(f: Frame) -> Vector2:
 	f.air = minf((f.speed / f.vg) * (f.speed / f.vg), max_speed_effect)
 	# Control: the air, plus what his wingbeats give him when he's slow.
-	f.control = f.air + f.stroke * flapping_control
+	f.control = maxf(f.air + f.stroke * flapping_control, least_control)
 	var cmd := Vector2(pen.pitch_work, pen.roll_work)   # -1..1: nose down/up, left/right
 	# Hold steering flies him while the pen is down and he's flying (not on
 	# his feet, not hanging in a hover). (Uses how much he's hanging right now,
@@ -2387,6 +2398,9 @@ func _attitude_walls(f: Frame, turn: Vector3) -> Vector3:
 ## stalling upside-down); it eases off as he nears it. (Except in a steep
 ## climb or dive - see Stall Guard Off Steeper Than.)
 func _stall_guard(pitch: float) -> float:
+	# (No stall to guard against while his wings keep their lift.)
+	if wings_keep_lift:
+		return pitch
 	# (Path steeper than Stall Guard Off Steeper Than: the guard fades away.)
 	var path_deg := rad_to_deg(asin(clampf(velocity.normalized().y, -1.0, 1.0))) if velocity.length() > 0.5 else 0.0
 	var off := clampf((absf(path_deg) - stall_guard_off_steeper_than) / 20.0, 0.0, 1.0)
@@ -2485,13 +2499,17 @@ func _effort(pressure: float) -> float:
 
 
 ## Lift from the angle between his nose and his path (degrees): 1 at 6 deg,
-## rising evenly up to the stall angle, then falling away (to nothing when
-## the air meets his wings square-on, at 90 degrees). Negative angles give
+## rising evenly up to the stall angle; then holding there (Wings Keep Lift
+## on), or falling away (to nothing when the air meets his wings square-on,
+## at 90 degrees). Negative angles give
 ## negative lift (pushing him down).
 func _lift_coefficient(aoa: float) -> float:
 	var a := absf(aoa)
 	var cl := a / 6.0
-	if a > stall_angle:
+	if a > stall_angle and wings_keep_lift:
+		# (He keeps his wings at the stall angle to the air: the most lift.)
+		cl = stall_angle / 6.0
+	elif a > stall_angle:
 		cl = (stall_angle / 6.0) * maxf(0.35, 1.0 - (a - stall_angle) / 30.0)
 		# Near 90 degrees the air hits his wings flat on: they don't lift
 		# sideways at all then (that's all parachute - see _chute), so the
