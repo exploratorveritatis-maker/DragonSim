@@ -1423,6 +1423,14 @@ func _steering(f: Frame) -> Vector2:
 		var omega := clampf(G * tan(deg_to_rad(lean_deg)) / maxf(f.speed, 15.0), -2.0, 2.0) * coord
 		var spin_world := Vector3.UP * -omega
 		_turn_ref = Vector3(spin_world.dot(f.body_right), spin_world.dot(f.body_up), 0.0)
+		if not f.holding:
+			# (Direct steering: the whole turn about straight up, its part
+			# along his body included. Leaving that part out, with his nose
+			# up in a banked turn, the air held his roll still while the
+			# rest of the turn swung him - which tipped him further over
+			# with nothing asking for it, and stopped him rolling back
+			# level when you let go.)
+			_turn_ref.z = spin_world.dot(f.body_fwd)
 	if f.holding:
 		var fold_cmd := clampf(rig._wing_r, 0.0, 1.0) - clampf(rig._wing_l, 0.0, 1.0)
 		cmd = _steer_hold(f.body_right, f.body_fwd, fold_cmd, f.both_flared, f.delta, f.speed)
