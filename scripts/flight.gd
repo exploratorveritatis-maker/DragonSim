@@ -369,6 +369,15 @@ var flying := true
 @export_range(1.0, 30.0, 0.5) var corkscrew_nose_lead: float = 8.0
 ## Safety: a corkscrew that hasn't finished after this many seconds stops.
 @export_range(1.0, 10.0, 0.5) var corkscrew_give_up_seconds: float = 4.0
+## On: when the corkscrew is over, he keeps the nose angle he has right then
+## (only his wings come level). Off: he goes back to the climb angle he was
+## holding before the corkscrew.
+@export var corkscrew_keeps_nose := true
+
+## Set by the controls each frame: true while the corkscrew's input is still
+## held, so he keeps spinning; let go, and he finishes the turn he's in and
+## comes out the right way up.
+var corkscrew_keep_going := false
 
 @export_group("Steering")
 ## Hold steering: the pen's tilt turns the direction he holds (back / forward
@@ -722,7 +731,7 @@ var felt_g := 0.0
 ## True while the corkscrew's outside-wing stroke still has time to come.
 var corkscrew_stroke_due: bool:
 	get:
-		return corkscrew_side != 0 and _cork_push_left > 0.0 and corkscrew_rolled_deg < 180.0
+		return corkscrew_side != 0 and _cork_push_left > 0.0 and _cork_into_this_turn() < 180.0
 var _cork_stopping := false       # catching the spin, to come out upright
 ## True while he's catching the corkscrew's spin at the end (his wings come
 ## back to even then).
@@ -733,6 +742,8 @@ var _kept_pitch_deg := 0.0       # the nose angle to keep while the touch sticks
 var _kept_pitch_set := false
 var _cork_start_climb := 0.0      # the climb angle he held when it began (radians)
 var _cork_push_left := 0.0        # seconds of the outside wing's opening push still to come
+var _cork_target_deg := 360.0     # the full turn he'll come out at (360, 720, ... as he keeps going)
+var _cork_turn_time := 0.0        # seconds into the current turn
 ## How high the physics point is above the ground when his lowest foot is
 ## touching it, in feet. Not a setting: it's measured from his actual pose
 ## every frame (see _place), because standing crouches lower than running,
@@ -876,6 +887,8 @@ func start_corkscrew(side: int) -> void:
 	corkscrew_time = 0.0
 	_cork_stopping = false
 	_cork_push_left = corkscrew_push_seconds
+	_cork_target_deg = 360.0
+	_cork_turn_time = 0.0
 
 
 func restart() -> void:
@@ -2309,6 +2322,7 @@ func _corkscrew_update(f: Frame) -> void:
 		corkscrew_side = 0
 		return
 	corkscrew_time += f.delta
+	_cork_turn_time += f.delta
 	corkscrew_rolled_deg += rad_to_deg(spin.z * f.delta) * float(corkscrew_side)
 	# Catch the spin when, slowing at the rate his wings and the air can, he'd
 	# stop right at a full turn. (Caught with a grip of k, plus the air's own
@@ -2317,19 +2331,33 @@ func _corkscrew_update(f: Frame) -> void:
 	var w := absf(spin.z)
 	var slowing := corkscrew_roll_grip + spin_damping * (1.0 + sqrt(f.air))
 	var stop_deg := rad_to_deg(w / maxf(slowing, 0.1))
-	if not _cork_stopping and corkscrew_rolled_deg + stop_deg >= 360.0:
+	# (Input still held: instead of catching it, carry on into another full
+	# turn, with another stroke of the outside wing. Let go, and the turn
+	# he's in is the last: he comes out at its end, the right way up.)
+	if corkscrew_rolled_deg + stop_deg >= _cork_target_deg and corkscrew_keep_going:
+		_cork_target_deg += 360.0
+		_cork_turn_time = 0.0
+		_cork_push_left = corkscrew_push_seconds
+	# Let go: catch the spin so it stops right as he comes upright - judged
+	# by how far he really has left to roll to the right way up (his lean,
+	# the way he's spinning), not by counting turns: the spiral swings his
+	# heading round as he rolls, so after a few turns the count drifts from
+	# where "upright" really is (by 90 degrees after three).
+	var to_upright := wrapf(-lean_deg * float(corkscrew_side), 0.0, 360.0)
+	if not _cork_stopping and not corkscrew_keep_going and corkscrew_rolled_deg > 180.0 and to_upright < 180.0 and to_upright <= stop_deg:
 		_cork_stopping = true
 	# Done once the spin is caught and his wings are back to even (a wing still
 	# folded more than the other would start rolling him again).
 	var fold := clampf(rig._wing_r, 0.0, 1.0) - clampf(rig._wing_l, 0.0, 1.0)
-	if (_cork_stopping and w < 0.3 and absf(fold) < 0.15) or corkscrew_time > corkscrew_give_up_seconds:
+	if (_cork_stopping and w < 0.3 and absf(fold) < 0.15) or _cork_turn_time > corkscrew_give_up_seconds:
 		corkscrew_side = 0
-		# Like a turn let go (see Hold steering, rule 3): Hold steering picks
-		# up the climb angle he held before the corkscrew, on his new heading,
-		# rather than the nose-low angle the spiral leaves him at.
+		# Hold steering picks up from here, on his new heading: with Corkscrew
+		# Keeps Nose, at the nose angle he has now (only his wings level);
+		# otherwise at the climb angle he held before the corkscrew.
 		var face := Vector3(f.body_fwd.x, 0.0, f.body_fwd.z)
+		var climb := asin(clampf(f.body_fwd.y, -1.0, 1.0)) if corkscrew_keeps_nose else _cork_start_climb
 		if face.length() > 0.05:
-			_hold_d = face.normalized() * cos(_cork_start_climb) + Vector3.UP * sin(_cork_start_climb)
+			_hold_d = face.normalized() * cos(climb) + Vector3.UP * sin(climb)
 			var r0 := _hold_d.cross(Vector3.UP).normalized()
 			_hold_r = r0 if r0.dot(f.body_right) >= 0.0 else -r0
 			_hold_active = true
@@ -2341,7 +2369,12 @@ func _corkscrew_update(f: Frame) -> void:
 ## its time left, he's in the first half of the spin, and his belly faces
 ## into the turn.
 func stroking_now(vdir: Vector3, body_up: Vector3) -> bool:
-	return corkscrew_side != 0 and _cork_push_left > 0.0 and corkscrew_rolled_deg < 180.0 and body_up.dot(_cork_into_turn(vdir)) > 0.5
+	return corkscrew_side != 0 and _cork_push_left > 0.0 and _cork_into_this_turn() < 180.0 and body_up.dot(_cork_into_turn(vdir)) > 0.5
+
+
+## How far into the current full turn of the corkscrew he is (degrees).
+func _cork_into_this_turn() -> float:
+	return corkscrew_rolled_deg - (_cork_target_deg - 360.0)
 
 
 ## Level, sideways, toward the inside of the corkscrew's turn (from his path).

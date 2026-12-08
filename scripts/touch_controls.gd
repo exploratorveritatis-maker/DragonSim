@@ -376,6 +376,9 @@ var _sink_pull := 0.0           # how far the brake was pulled, letting himself 
 var _hover_dropping := false    # letting himself down so fast he's stopped flapping (a drop)
 var _rise_avg := 0.0            # his rising speed, smoothed over his wingbeats (feet/s)
 var _level_left := 0.0          # seconds of levelling out left after a roll
+var _level_firm := false        # levelling after a corkscrew: the stick can't stop it until he's level
+var _level_firm_time := 0.0     # seconds spent on that firm levelling
+var _left_side_locked := false  # after a corkscrew: the left stick's sideways is ignored until it comes back toward the middle
 
 
 func _ready() -> void:
@@ -626,6 +629,14 @@ func _process(delta: float) -> void:
 			tilt = Vector2.ZERO
 		elif _level_left > 0.0:
 			tilt.x = _level_out(l.x, delta)
+		# After a corkscrew, the left stick still pushed over doesn't bank
+		# him straight back onto his side: its sideways part is ignored
+		# until you bring it back under Barrel Roll Rearm (then it's yours).
+		if _left_side_locked and roll_side == 0:
+			if absf(l.x) < barrel_roll_rearm:
+				_left_side_locked = false
+			elif not (_level_left > 0.0):
+				tilt.x = 0.0
 	var active: bool = _left.finger != -99 or _right.finger != -99 or _roll_dir != 0 or _level_left > 0.0 or _hovering or (not pen.on_ground and _cruise_mph >= 0.0)
 	pen.pen_touching = active
 	pen.pen_pressure = pressure if active else 0.0
@@ -883,11 +894,19 @@ func _corkscrew(lx: float, rx: float) -> int:
 		_roll_armed = false
 	if absf(lx) < barrel_roll_rearm or absf(rx) < barrel_roll_rearm:
 		_roll_armed = true
+	# Still holding both sticks over the same way (at least Barrel Roll Rearm):
+	# the corkscrew keeps going, turn after turn.
+	flight.corkscrew_keep_going = flight.corkscrew_side != 0 and absf(lx) >= barrel_roll_rearm and absf(rx) >= barrel_roll_rearm and signf(lx) == float(flight.corkscrew_side) and signf(rx) == float(flight.corkscrew_side)
 	var was := _roll_dir
 	_roll_dir = flight.corkscrew_side
 	_roll_done = flight.corkscrew_rolled_deg
 	if was != 0 and _roll_dir == 0:
 		_level_left = level_out_seconds
+		# (After a corkscrew he always finishes levelling his wings, even
+		# with the left stick still pushed over - see _level_out.)
+		_level_firm = true
+		_level_firm_time = 0.0
+		_left_side_locked = true
 	return _roll_dir
 
 
@@ -896,8 +915,9 @@ func _corkscrew(lx: float, rx: float) -> int:
 ## (-1 to 1, + = bank right). Ends early when he's upright and steady, or the
 ## moment the left stick is moved sideways (it's yours again).
 func _level_out(lx: float, delta: float) -> float:
-	if flight == null or absf(lx) > 0.2:
+	if flight == null or (absf(lx) > 0.2 and not _level_firm):
 		_level_left = 0.0
+		_level_firm = false
 		return lx
 	var lean: float = flight.lean_deg
 	# Which way, and how fast, his lean is heading (degrees per second): his
@@ -907,6 +927,15 @@ func _level_out(lx: float, delta: float) -> float:
 	var ahead := lean + heading * level_out_lookahead
 	if absf(lean) < 3.0 and absf(heading) < 20.0:
 		_level_left = 0.0
+		_level_firm = false
+	elif _level_firm:
+		# (Firm, after a corkscrew: carry on until he's level - for up to
+		# three seconds, in case something holds him over.)
+		_level_firm_time += delta
+		_level_left = maxf(_level_left, delta)
+		if _level_firm_time > 3.0:
+			_level_firm = false
+			_level_left = 0.0
 	return clampf(-ahead / level_out_full_bank_degrees, -1.0, 1.0)
 
 

@@ -22,48 +22,36 @@ func _ready() -> void:
 	# Tilt steering, three things you reported:
 	sticks.stick_layout = 0
 	var pull := -1.0 if sticks.invert_pitch else 1.0   # left stick y for nose up
-	# A. Right stick sideways, with and without a pull back, level at 50 mph.
-	for rv in [Vector2(1.0, 0.0), Vector2(1.0, -0.2), Vector2(1.0, -0.4), Vector2(0.6, -1.0)]:
+	# D. Corkscrews on Tilt steering: both sticks hard right, held for a
+	# while, then let go of in different ways. Every 0.25 s: still
+	# corkscrewing, how far round, lean, nose.
+	var cases := [
+		["held 1 s, both let go", 1.0, "both"],
+		["held 3 s, both let go", 3.0, "both"],
+		["held 2.6 s, right let go, left kept hard right", 2.6, "right"],
+	]
+	for c in cases:
 		_start()
-		var row := "A. Right stick (%.1f, %.1f), level at 50 mph: most lean" % [rv.x, rv.y]
-		var most := 0.0
+		lines.append("D. Corkscrew %s:" % c[0])
 		var t := 0.0
-		while t < 3.0:
-			_hold(Vector2.ZERO, rv, false, true)
-			await get_tree().process_frame
-			t += minf(get_process_delta_time(), 0.05)
-			if absf(fl.lean_deg) > absf(most):
-				most = fl.lean_deg
-		lines.append(row + " %.0f deg" % most)
-	# C. Full pull for 4 s (a steep, slow climb), then from there: push the
-	# nose down, roll (left stick sideways) or yaw (right stick sideways), for
-	# 2 s each.
-	for move in ["push", "roll", "yaw"]:
-		_start()
-		var t := 0.0
-		while t < 4.0:
-			_hold(Vector2(0.0, pull), Vector2.ZERO, true, false)
-			await get_tree().process_frame
-			t += minf(get_process_delta_time(), 0.05)
-		var p0: float = fl.pitch_deg
-		var l0: float = fl.lean_deg
-		var h0: float = fl.heading_deg
-		var row := "C. After 4 s full pull (pitch %.0f, speed %.0f mph), %s:" % [p0, fl.velocity.length() / MPH, move]
-		t = 0.0
-		var next := 0.5
-		while t < 2.0:
-			if move == "push":
-				_hold(Vector2(0.0, -pull), Vector2.ZERO, true, false)
-			elif move == "roll":
+		var next := 0.0
+		var ended := -1.0
+		while t < float(c[1]) + 4.0:
+			var held: bool = t < float(c[1])
+			if held:
+				_hold(Vector2(1.0, 0.0), Vector2(1.0, 0.0), true, true)
+			elif c[2] == "right":
 				_hold(Vector2(1.0, 0.0), Vector2.ZERO, true, false)
 			else:
-				_hold(Vector2.ZERO, Vector2(1.0, 0.0), false, true)
+				_hold(Vector2.ZERO, Vector2.ZERO, false, false)
 			await get_tree().process_frame
 			t += minf(get_process_delta_time(), 0.05)
+			if ended < 0.0 and t > 0.3 and fl.corkscrew_side == 0:
+				ended = t
+				lines.append("  -- corkscrew over at %.2f s, %.0f deg round in all" % [t, fl.corkscrew_rolled_deg])
 			if t >= next:
-				next += 0.5
-				row += " %.1fs pitch %.0f lean %.0f yaw %+.0f speed %.0f," % [t, fl.pitch_deg, fl.lean_deg, wrapf(fl.heading_deg - h0, -180.0, 180.0), fl.velocity.length() / MPH]
-		lines.append(row)
+				next += 0.25
+				lines.append("  %.2f s (%s): corkscrew %d, round %.0f, lean %.0f, nose %.0f, levelling %s" % [t, "held" if held else "let go", fl.corkscrew_side, fl.corkscrew_rolled_deg, fl.lean_deg, fl.pitch_deg, sticks._level_firm])
 	var file := FileAccess.open("res://tests/controls_report.txt", FileAccess.WRITE)
 	file.store_string("\n".join(lines))
 	file.close()
