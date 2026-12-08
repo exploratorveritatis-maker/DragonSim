@@ -32,6 +32,7 @@ const SpeedLinesScript := preload("res://scripts/speed_lines.gd")
 const AirSightScript := preload("res://scripts/air_sight.gd")
 const GustOrbsScript := preload("res://scripts/gust_orbs.gd")
 const AirDustScript := preload("res://scripts/air_dust.gd")
+const WingTrailScript := preload("res://scripts/wing_trail.gd")
 
 var rig: DragonRig
 var world_terrain      # the land (world_terrain.gd, using the Terrain3D add-on)
@@ -45,6 +46,7 @@ var wind_lines         # the cyan lines showing his wind boost (speed_lines.gd)
 var air_sight          # the glows showing useful currents far around (air_sight.gd)
 var gust_orbs          # orbs of light tumbling at the fronts of gusts (gust_orbs.gd)
 var air_dust           # green and red dust in the good and bad air (air_dust.gd)
+var wing_trail         # the wide ribbon he leaves behind him (wing_trail.gd)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
 var pen               # a PenControls (see scripts/pen_controls.gd)
 var slide_field       # a PenField (see scripts/pen_field.gd)
@@ -168,6 +170,10 @@ func _ready() -> void:
 	air_sight.name = "AirSight"
 	air_sight.wind_field = wind
 	add_child(air_sight)
+	wing_trail = WingTrailScript.new()
+	wing_trail.name = "WingTrail"
+	wing_trail.flight = flight
+	add_child(wing_trail)
 	if show_air_dust and land == 1:
 		air_dust = AirDustScript.new()
 		air_dust.name = "AirDust"
