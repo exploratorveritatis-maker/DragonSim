@@ -206,7 +206,13 @@ var flying := true
 
 @export_group("Turning forces")
 ## How hard full pen tilt back/forward pitches him, at gliding speed.
-@export_range(0.0, 20.0, 0.1) var pitch_power: float = 4.0
+@export_range(0.0, 20.0, 0.1) var pitch_power: float = 6.0
+## In a steep climb or dive (his path steeper than this, in degrees), the
+## steering stops holding his nose back from stalling - it fades out over the
+## next 20 degrees. Slow and nearly vertical, that guard kept you from pushing
+## his nose over the top (he hung there looking up until he ran out of
+## speed). 90 = the guard always works, as before.
+@export_range(20.0, 90.0, 1.0) var stall_guard_off_steeper_than: float = 45.0
 ## How hard full pen tilt left/right rolls him, at gliding speed.
 @export_range(0.0, 30.0, 0.1) var roll_power: float = 7.0
 ## How hard folding one wing fully (full side slide) rolls him, at gliding speed.
@@ -2378,9 +2384,15 @@ func _attitude_walls(f: Frame, turn: Vector3) -> Vector3:
 
 
 ## The steering never pulls his wings past stalling (or pushes them past
-## stalling upside-down); it eases off as he nears it.
+## stalling upside-down); it eases off as he nears it. (Except in a steep
+## climb or dive - see Stall Guard Off Steeper Than.)
 func _stall_guard(pitch: float) -> float:
-	var guard := stall_angle * 0.85
+	# (Path steeper than Stall Guard Off Steeper Than: the guard fades away.)
+	var path_deg := rad_to_deg(asin(clampf(velocity.normalized().y, -1.0, 1.0))) if velocity.length() > 0.5 else 0.0
+	var off := clampf((absf(path_deg) - stall_guard_off_steeper_than) / 20.0, 0.0, 1.0)
+	if off >= 1.0:
+		return pitch
+	var guard := stall_angle * 0.85 + 90.0 * off
 	if pitch > 0.0:
 		return minf(pitch, maxf((guard - angle_of_attack) / 5.0, 0.0))
 	elif pitch < 0.0:
