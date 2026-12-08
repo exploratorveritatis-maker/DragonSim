@@ -26,11 +26,14 @@ func _ready() -> void:
 	# lean, nose, heading turned, climb (ft/s) and speed.
 	var plans := [
 		["bank half right 4 s", [[4.0, Vector2(0.5, 0.0)]]],
+		["OLD circle: thumb full right 1.5 s, then slid round to the diagonal 2.5 s", [[1.5, Vector2(1.0, 0.0)], [2.5, Vector2(0.7071, 0.7071 * pull)]]],
+		["thumb full right 1.5 s, then slid round to the diagonal (full reach, right and back) 2.5 s", [[1.5, Vector2(1.0, 0.0)], [2.5, Vector2(0.7071, 0.7071 * pull)]]],
 		["bank full right 1.5 s, then full right + full pull 2.5 s", [[1.5, Vector2(1.0, 0.0)], [2.5, Vector2(1.0, pull)]]],
 		["bank full right 1.5 s, then let go 2.5 s", [[1.5, Vector2(1.0, 0.0)], [2.5, Vector2.INF]]],
 		["full pull from level 2 s, then let go 2 s", [[2.0, Vector2(0.0, pull)], [2.0, Vector2.INF]]],
 	]
 	for plan in plans:
+		sticks.full_corners = not String(plan[0]).begins_with("OLD")
 		_start()
 		var h0: float = fl.heading_deg
 		var row := "E. %s:" % plan[0]

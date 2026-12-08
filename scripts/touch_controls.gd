@@ -95,6 +95,14 @@ var editing := false:
 ## How much of each stick's middle does nothing, as a share of its reach,
 ## so a resting thumb doesn't move anything. (0.12 in the Red Wyvern.)
 @export_range(0.0, 0.5, 0.01) var center_dead_zone: float = 0.12
+## On: the sticks' corners count as full both ways. A thumb can only reach
+## so far from where it landed (a circle), so pushed fully right and then
+## pulled back, it ends up on the diagonal - which read as only about 70%
+## right and 70% back. On Tilt steering that quietly took bank away as you
+## pulled, and with less bank, more of the pull went into climbing instead
+## of turning. On, that diagonal is 100% right and 100% back. Off: the
+## circle, as before.
+@export var full_corners := true
 ## On: push the left stick up to dive, pull it down to climb (flight-sim
 ## style). Off: up climbs. (On by default.)
 @export var invert_pitch: bool = true
@@ -535,8 +543,8 @@ func _process(delta: float) -> void:
 	breath_held = _breath.held
 	glide_held = _glide.held
 	var beat_rate := -1.0
-	var l := _left.output(center_dead_zone)
-	var r := _right.output(center_dead_zone)
+	var l := _left.output(center_dead_zone, full_corners)
+	var r := _right.output(center_dead_zone, full_corners)
 	var nose_up := l.y * (-1.0 if invert_pitch else 1.0)
 	var tilt := Vector2.ZERO
 	var slide := Vector2.ZERO
@@ -1024,8 +1032,14 @@ class _Stick:
 
 	## The value with the middle dead zone taken out (still -1..1 each way),
 	## each direction on its own, the same way the Red Wyvern does it.
-	func output(dead: float) -> Vector2:
-		return Vector2(_dz(value.x, dead), _dz(value.y, dead))
+	func output(dead: float, square := false) -> Vector2:
+		var v := value
+		if square and v.length() > 0.001:
+			# (Circle to square: stretch the value along its own direction so
+			# the circle's edge lands on the square's edge - the diagonal at
+			# full reach becomes 1, 1.)
+			v = (v * (v.length() / maxf(absf(v.x), absf(v.y)))).clamp(Vector2(-1, -1), Vector2(1, 1))
+		return Vector2(_dz(v.x, dead), _dz(v.y, dead))
 
 	func _dz(v: float, dead: float) -> float:
 		if absf(v) < dead:
