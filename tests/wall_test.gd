@@ -12,7 +12,6 @@ var lines: Array[String] = []
 
 func _ready() -> void:
 	var game = load("res://scenes/canyon_leg.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	var leg = game.world_terrain
 	process_mode = Node.PROCESS_MODE_ALWAYS

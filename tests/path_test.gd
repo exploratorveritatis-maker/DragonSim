@@ -15,7 +15,6 @@ var sticks
 func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
 	game = load("res://scenes/mobile.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	await _wait(1.0)
 	fl = game.flight
@@ -27,7 +26,7 @@ func _ready() -> void:
 	sticks._accel_was = 0
 	sticks._mph_avg = -1.0
 	sticks._roll_armed = true
-	sticks._level_left = 0.0
+	sticks._level_firm = false
 	fl.restart()
 	await _wait(0.5)
 	var samples: Array = []

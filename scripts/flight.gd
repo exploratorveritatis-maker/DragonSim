@@ -1,12 +1,13 @@
 extends Node
 ## Flight
 ## ---------------------------------------------------------------------------
-## Flies the dragon through the world. The pen works his wings (PenControls
-## turns pen tilt into wing twist and sweep, and the slide into tuck, flare
-## and one-wing folds); this script works out what the air does to those wings
-## and to him, and moves and turns him. Nothing sets his angle directly: he
-## rotates because his wings push him round, freely, all the way round if the
-## forces keep going (loops, rolls, spins).
+## Flies the dragon through the world. The touch sticks (touch_controls.gd)
+## write into the controls state ("pen" - pen_controls.gd, named for the S
+## Pen it was first built for), which works his wings: twist and sweep, and
+## the slide into tuck, flare and one-wing folds. This script works out what
+## the air does to those wings and to him, and moves and turns him. On Tilt
+## steering the sticks set how fast he pitches, rolls and swings directly
+## (see Rate Response S); the air does everything else.
 ##
 ## What pushes on him every frame:
 ##   GRAVITY  - pulls him down.
@@ -17,7 +18,9 @@ extends Node
 ##   LIFT     - his wings push him "up" from his own point of view, more the
 ##              faster he goes and the more his nose is above his direction of
 ##              travel ("angle of attack"). Too steep an angle stalls the wings
-##              and the lift falls away. Tucked wings give less lift; flared
+##              and the lift falls away (unless Wings Keep Lift is on - the
+##              default - when he keeps his wings at their best angle to the
+##              air, as a bird does). Tucked wings give less lift; flared
 ##              wings give more.
 ##   DRAG     - the air slows him. Tucked wings cut drag (diving is fast);
 ##              flared wings are an air brake.
@@ -36,13 +39,14 @@ extends Node
 ## (standing / hanging), spin, move, ground. Settings come first, then the
 ## state the HUD reads, then the steps in that order, then helpers.
 ##
-## STEERING is Hold steering (the only mode): see _steer_hold.
+## STEERING: the controls state's wing work (pitch_work, roll_work), plus,
+## on Tilt steering, the roll / pitch / yaw speeds the sticks ask for (see
+## _spin_and_turn).
 ##
 ## TURNING FORCES (all grow with airspeed, so fast flight is sharp and slow
 ## flight is mushy; while hovering, the wingbeats give him some control):
-##   pitch - twisting and sweeping both wings (pen tilt back/forward) pitches
-##           him nose up/down. Hold it and he keeps going: a loop.
-##   roll  - twisting the wings opposite ways (pen tilt left/right) rolls him,
+##   pitch - twisting and sweeping both wings pitches him nose up/down.
+##   roll  - twisting the wings opposite ways rolls him,
 ##           and so does folding one wing (slide to the side). Hold it and he
 ##           keeps rolling: a barrel roll.
 ##   yaw   - flaring one wing more than the other drags that side back and
@@ -217,12 +221,6 @@ var flying := true
 ## speed the stick asks for, in seconds (about two thirds of the way there
 ## in this time). 0.05 = a near-instant snap; higher = a heavier feel.
 @export_range(0.01, 0.5, 0.01) var rate_response_s: float = 0.05
-## In a steep climb or dive (his path steeper than this, in degrees), the
-## steering stops holding his nose back from stalling - it fades out over the
-## next 20 degrees. Slow and nearly vertical, that guard kept you from pushing
-## his nose over the top (he hung there looking up until he ran out of
-## speed). 90 = the guard always works, as before.
-@export_range(20.0, 90.0, 1.0) var stall_guard_off_steeper_than: float = 45.0
 ## How hard full pen tilt left/right rolls him, at gliding speed.
 @export_range(0.0, 30.0, 0.1) var roll_power: float = 7.0
 ## How hard folding one wing fully (full side slide) rolls him, at gliding speed.
@@ -373,41 +371,20 @@ var flying := true
 @export_range(1.0, 30.0, 0.5) var corkscrew_nose_lead: float = 8.0
 ## Safety: a corkscrew that hasn't finished after this many seconds stops.
 @export_range(1.0, 10.0, 0.5) var corkscrew_give_up_seconds: float = 4.0
-## On: when the corkscrew is over, he keeps the nose angle he has right then
-## (only his wings come level). Off: he goes back to the climb angle he was
-## holding before the corkscrew.
-@export var corkscrew_keeps_nose := true
-
 ## Set by the controls each frame: true while the corkscrew's input is still
 ## held, so he keeps spinning; let go, and he finishes the turn he's in and
 ## comes out the right way up.
 var corkscrew_keep_going := false
 
 @export_group("Steering")
-## Hold steering: the pen's tilt turns the direction he holds (back / forward
-## = up / down, sideways = left / right, banking into it); centered, he holds
-## it. How fast a full tilt back or forward turns his path up or down, in
-## degrees per second.
-@export_range(10.0, 360.0, 5.0) var hold_pitch_rate: float = 90.0
-## How fast a full tilt sideways turns him, in degrees per second (he banks
-## into the turn by itself: more for sharper turns and at higher speed).
-@export_range(10.0, 360.0, 5.0) var hold_turn_rate: float = 60.0
-## The steepest he'll bank into a turn on his own, in degrees. Banking is
-## what turns him (his tilted lift swings his path round), so this sets his
-## sharpest turn: a full sideways tilt asks for Hold Turn Rate, and at speed
-## that takes a steep bank (60 degrees a second at 100 mph needs about 78).
-## Lower = gentler, flatter turns at speed.
-@export_range(10.0, 85.0, 1.0) var hold_max_bank: float = 80.0
 ## The steepest his nose may point up or down, in degrees, flying (not on his
 ## feet). He can't go past it - no loops, no flipping over the top or under -
 ## and the same limit holds his lean (Max Lean Deg below): he only goes
 ## upside down in a corkscrew.
 @export_range(30.0, 89.0, 1.0) var max_nose_deg: float = 80.0
 ## The furthest he may lean (bank) either way, in degrees, except in a
-## corkscrew. Keep it a little above Hold Max Bank (the steepest bank Hold
-## steering asks for), or it gets in the way of his sharpest turns. (And
-## whatever his nose and lean, his back never tips below the horizon -
-## that's on his back - except in a corkscrew.)
+## corkscrew. (And whatever his nose and lean, his back never tips below the
+## horizon - that's on his back - except in a corkscrew.)
 @export_range(30.0, 89.0, 1.0) var max_lean_deg: float = 85.0
 ## How hard he's pushed back once past Max Nose Deg or Max Lean Deg (per
 ## second squared, per radian over). Higher = a firmer wall; too high can
@@ -417,36 +394,6 @@ var corkscrew_keep_going := false
 ## second). Higher = he stops dead at the limit; lower = he drifts past a
 ## little before coming back.
 @export_range(1.0, 40.0, 0.5) var attitude_wall_damping: float = 10.0
-## Nose steeper than this (degrees up or down), with no bank asked for, he's
-## held wings-level more and more firmly up to Max Nose Deg (near vertical,
-## nothing else keeps him from slowly rolling onto his side).
-@export_range(20.0, 89.0, 1.0) var steep_level_from_deg: float = 55.0
-## How hard he's turned back wings-level when steep (per second squared, per
-## unit his wing is tipped). Higher = holds them level more firmly.
-@export_range(0.0, 100.0, 1.0) var steep_level_strength: float = 25.0
-## How quickly any roll is stopped when steep (per second). Higher = steadier.
-@export_range(0.0, 40.0, 0.5) var steep_level_damping: float = 8.0
-## How far the direction you're turning him toward may run ahead of where he
-## actually points, in degrees, while you tilt. (If he can't keep up - too
-## slow, stalling - it waits for him instead of running away.)
-@export_range(5.0, 90.0, 1.0) var hold_max_lead: float = 30.0
-## How his wings fly his body onto the held direction (they use the same
-## wing forces as everything else, so it's still limited by his speed and
-## wing shape):
-## How far off his wanted bank he has to be before his wings roll him as hard
-## as they can, in degrees. Lower = snappier rolls (too low and he wobbles).
-@export_range(2.0, 60.0, 1.0) var steer_roll_full_at: float = 20.0
-## How far off the held direction his nose has to be before his wings pitch
-## him as hard as they can, in degrees. Lower = snappier.
-@export_range(2.0, 60.0, 1.0) var steer_pitch_full_at: float = 15.0
-## Eases the wings off as he swings onto the held direction, so he settles on
-## it instead of overshooting. Raise it if he overshoots; lower for snappier.
-@export_range(0.0, 2.0, 0.05) var steer_settle: float = 0.4
-## While braking (both wings flared) the steering gives way this much, so the
-## brake can still rear him back (with the pen; the touch sticks keep the
-## nose, see Brake Keeps Nose in pen_controls.gd). When you let the brake go he swings back to
-## the held direction. 0 = steering always wins; 1 = brake always wins.
-@export_range(0.0, 1.0, 0.05) var steer_brake_give: float = 0.8
 ## How fully his body turns with the turn his bank makes (1 = a cleanly
 ## coordinated turn; lower = he skids and turns slower than the bank says).
 @export_range(0.0, 1.5, 0.05) var steer_coordination: float = 1.0
@@ -671,14 +618,6 @@ var corkscrew_keep_going := false
 ## Coming down, his legs start reaching forward for the ground below this
 ## height (feet), fully reached at touchdown.
 @export_range(0.0, 100.0, 1.0) var landing_reach_ft: float = 25.0
-## The landing flare: gliding (pressure below 0.01) within Landing Flare
-## Height of the ground, the direction he holds can't climb above this angle
-## (degrees), however far you tilt, so a flare can't balloon him up into a
-## stall. (It fades out over the same height again above that.) With pressure
-## on (wing effort), tilting back near the ground works as usual, so you can
-## climb away instead of landing.
-@export_range(0.0, 45.0, 1.0) var landing_flare_deg: float = 10.0
-@export_range(0.0, 100.0, 1.0) var landing_flare_height_ft: float = 25.0
 ## Where he starts (and restarts with Backspace): height in feet above the
 ## ground under him, and speed in mph.
 @export_range(10.0, 3000.0, 10.0) var start_height_ft: float = 1500.0
@@ -744,7 +683,6 @@ var corkscrew_catching: bool:
 		return corkscrew_side != 0 and _cork_stopping
 var _kept_pitch_deg := 0.0       # the nose angle to keep while the touch sticks are let go
 var _kept_pitch_set := false
-var _cork_start_climb := 0.0      # the climb angle he held when it began (radians)
 var _cork_push_left := 0.0        # seconds of the outside wing's opening push still to come
 var _cork_target_deg := 360.0     # the full turn he'll come out at (360, 720, ... as he keeps going)
 var _cork_turn_time := 0.0        # seconds into the current turn
@@ -813,22 +751,6 @@ var _hang_keep_deg := 0.0
 var _hang_heading := 0.0          # which way he faces while hanging, radians about "up"
 var _was_hanging := false
 
-# --- Hold steering (see _steer_hold) -----------------------------------------------
-# The direction he's holding (or being turned toward), and its "right" (which
-# way is level for his wings).
-var _hold_d := Vector3.ZERO
-var _hold_r := Vector3.ZERO
-var _hold_active := false
-# Whether the pen was tilted last frame; whether the current (or just
-# released) tilt had any forward/back in it; and the held climb angle when it
-# began (radians).
-var _hold_was_tilting := false
-var _tilt_had_pitch := false
-var _tilt_start_pitch := 0.0
-# The held climb angle (degrees) when he slowed into a hover, so he goes back
-# to it when he flies on. (Forgotten if you lift the pen or land.)
-var _hold_memory_deg := 0.0
-var _hold_memory := false
 # The body turn rate (pitch, yaw) his bank calls for in a coordinated turn.
 var _turn_ref := Vector3.ZERO
 
@@ -884,9 +806,6 @@ func start_corkscrew(side: int) -> void:
 	if not flying or on_ground or fallen or side == 0 or corkscrew_side != 0:
 		return
 	corkscrew_side = 1 if side > 0 else -1
-	# The climb angle he was holding, to pick back up afterwards.
-	var was: Vector3 = _hold_d if _hold_active else velocity.normalized()
-	_cork_start_climb = asin(clampf(was.y, -1.0, 1.0))
 	corkscrew_rolled_deg = 0.0
 	corkscrew_time = 0.0
 	_cork_stopping = false
@@ -903,12 +822,10 @@ func restart() -> void:
 	if fallen:
 		fallen = false
 		rig.stop_ragdoll()
-	# He starts in the air: not standing on anything, holding no direction yet.
+	# He starts in the air, not standing on anything.
 	corkscrew_side = 0
 	_kept_pitch_deg = 0.0
 	_kept_pitch_set = false
-	_hold_memory = false
-	_hold_active = false
 	on_ground = false
 	_air_time = 1.0
 	_since_launch = 99.0
@@ -951,7 +868,6 @@ class Frame:
 	var stroke := 0.0               # how much his wings are beating (0..1)
 	var air := 0.0                  # how strong the air is on his wings (1 = gliding speed)
 	var control := 0.0              # how much his wings can turn him
-	var holding := false            # Hold steering is flying him this frame
 	var levelling := 0.0            # 1 = pen lifted, he's levelling himself
 	var speed_before := 0.0
 
@@ -1373,79 +1289,51 @@ func _wingbeat(f: Frame) -> void:
 	rig.beat_load = carry_share * stroke
 
 
-## Step 6: steering. Works out how hard his wings should pitch (x) and roll
-## (y): from Hold steering while it's flying him, otherwise straight from the
-## pen's tilt (hanging in a hover, or the pen lifted).
+## Step 6: steering. How hard his wings pitch (x) and roll (y), straight from
+## the controls state; and the turn his bank makes (for the air's steadying,
+## and Tilt steering's snap).
 func _steering(f: Frame) -> Vector2:
 	f.air = minf((f.speed / f.vg) * (f.speed / f.vg), max_speed_effect)
 	# Control: the air, plus what his wingbeats give him when he's slow.
 	f.control = maxf(f.air + f.stroke * flapping_control, least_control)
 	var cmd := Vector2(pen.pitch_work, pen.roll_work)   # -1..1: nose down/up, left/right
-	# Hold steering flies him while the pen is down and he's flying (not on
-	# his feet, not hanging in a hover). (Uses how much he's hanging right now,
-	# not the eased body pose, so steering lets go the moment he's slow enough
-	# to hang.)
-	f.holding = pen.pen_touching and _hang < 0.5 and not on_ground and corkscrew_side == 0 and not pen.direct_steer
 	# The moment the controls are let go, the nose angle to keep (touch
-	# sticks: see pen.keep_pitch_when_lifted): where his nose is, if you were
-	# last moving it up or down; otherwise the climb angle Hold steering was
-	# holding (so letting go after a turn or a corkscrew keeps the climb you
-	# had, rather than wherever his nose had swung to).
+	# sticks: see pen.keep_pitch_when_lifted): where his nose is.
 	if pen.pen_touching:
 		_kept_pitch_set = false
 	elif not _kept_pitch_set:
 		_kept_pitch_set = true
-		_kept_pitch_deg = pitch_deg if (_tilt_had_pitch or not _hold_active) else rad_to_deg(asin(clampf(_hold_d.y, -1.0, 1.0)))
-		_kept_pitch_deg = clampf(_kept_pitch_deg, -max_nose_deg, max_nose_deg)
+		_kept_pitch_deg = clampf(pitch_deg, -max_nose_deg, max_nose_deg)
 	if corkscrew_side != 0:
-		# The corkscrew flies his wings (see _turning_forces). Afterwards,
-		# Hold steering picks up his old climb angle (see _corkscrew_update).
-		pen.steering_now = false
+		# The corkscrew flies his wings (see _turning_forces).
 		_turn_ref = Vector3.ZERO
 		return Vector2.ZERO
-	if not f.holding:
-		if _hold_active and pen.pen_touching and not on_ground and _hang >= 0.5:
-			# (Slowed into a hover: remember the angle he was holding.)
-			_hold_memory_deg = rad_to_deg(asin(clampf(_hold_d.y, -1.0, 1.0)))
-			_hold_memory = true
-		if not pen.pen_touching or on_ground:
-			_hold_memory = false
-		_hold_active = false
-	pen.steering_now = f.holding
 	# The turn his bank asks for. Banked, his tilted lift swings his path
 	# round at (gravity x tan(bank) / speed); a coordinated body turns with
-	# it. While steering, the air's steadying works relative to that turn
-	# instead of fighting it.
+	# it. The air's steadying works relative to that turn instead of
+	# fighting it.
 	_turn_ref = Vector3.ZERO
-	# (The direct stick layouts only if Direct Turn With Bank is above 0: by
+	# (How much, the stick layout decides - pen.direct_turn_share; Tilt
+	# steering: Tilt Turn With Bank. Otherwise Direct Turn With Bank: by
 	# default banking there does NOT turn him by itself, so he can roll onto
-	# his side to thread a gap without swinging off his line. Turning is the
-	# rudder, the pivot, or banking and pulling.)
+	# his side to thread a gap without swinging off his line.)
 	var bank_turns: float = pen.direct_turn_share if pen.direct_turn_share >= 0.0 else direct_turn_with_bank
-	var coord := steer_coordination if f.holding else (bank_turns * steer_coordination if pen.direct_steer and not on_ground and _hang < 0.5 else 0.0)
+	var coord := bank_turns * steer_coordination if pen.direct_steer and not on_ground and _hang < 0.5 else 0.0
 	# (Direct steering: with his nose near straight up or down, "lean"
 	# against the horizon stops meaning anything, and turning him by it
 	# spun him round onto his back. It fades out over the last 20 degrees
 	# before Max Nose Deg.)
-	if pen.direct_steer and not f.holding:
+	if pen.direct_steer:
 		coord *= clampf((max_nose_deg - absf(pitch_deg)) / 20.0, 0.0, 1.0)
 	if coord > 0.0 and absf(lean_deg) < 80.0:
 		var omega := clampf(G * tan(deg_to_rad(lean_deg)) / maxf(f.speed, 15.0), -2.0, 2.0) * coord
 		var spin_world := Vector3.UP * -omega
-		_turn_ref = Vector3(spin_world.dot(f.body_right), spin_world.dot(f.body_up), 0.0)
-		if not f.holding:
-			# (Direct steering: the whole turn about straight up, its part
-			# along his body included. Leaving that part out, with his nose
-			# up in a banked turn, the air held his roll still while the
-			# rest of the turn swung him - which tipped him further over
-			# with nothing asking for it, and stopped him rolling back
-			# level when you let go.)
-			_turn_ref.z = spin_world.dot(f.body_fwd)
-	if f.holding:
-		var fold_cmd := clampf(rig._wing_r, 0.0, 1.0) - clampf(rig._wing_l, 0.0, 1.0)
-		cmd = _steer_hold(f.body_right, f.body_fwd, fold_cmd, f.both_flared, f.delta, f.speed)
-		pen.steer_pitch_work = cmd.x
-		pen.steer_lean_work = cmd.y
+		# (The whole turn about straight up, its part along his body
+		# included. Leaving that part out, with his nose up in a banked
+		# turn, the air held his roll still while the rest of the turn swung
+		# him - which tipped him further over with nothing asking for it,
+		# and stopped him rolling back level when you let go.)
+		_turn_ref = Vector3(spin_world.dot(f.body_right), spin_world.dot(f.body_up), spin_world.dot(f.body_fwd))
 	return cmd
 
 
@@ -1530,9 +1418,8 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 	# Flight Upright). It only steadies what you aren't steering (tilting
 	# forward or back switches off the nose-level part, tilting sideways the
 	# upright part), and only while he's the right way up, so slow loops and
-	# rolls still go all the way round. (Not in Hold steering: there,
-	# centered means hold the angle he's at.)
-	var slow_beat := f.stroke * (1.0 - minf(air, 1.0)) * maxf(cos(deg_to_rad(lean_deg)), 0.0) * (0.0 if f.holding or corkscrew_side != 0 else 1.0)
+	# rolls still go all the way round.
+	var slow_beat := f.stroke * (1.0 - minf(air, 1.0)) * maxf(cos(deg_to_rad(lean_deg)), 0.0) * (0.0 if corkscrew_side != 0 else 1.0)
 	turn.z -= slow_flight_upright * sin(deg_to_rad(lean_deg)) * slow_beat * (1.0 - absf(roll_cmd))
 	turn.x -= slow_flight_upright * sin(deg_to_rad(pitch_deg)) * slow_beat * (1.0 - absf(pitch_cmd)) * (0.0 if pen.keep_pitch_when_lifted else 1.0)
 	# The air's turning forces fade out as he settles into a hover, and on his
@@ -1549,15 +1436,6 @@ func _turning_forces(f: Frame, cmd: Vector2) -> Vector3:
 		var want := Vector2(swing.dot(f.body_right), swing.dot(f.body_up))
 		turn.x = want.x * damp + (want.x - spin.x) * corkscrew_roll_grip + tail_turn.x
 		turn.y = want.y * damp + (want.y - spin.y) * corkscrew_roll_grip + tail_turn.y
-	# Nose steeply up or down (near Max Nose Deg), "lean" stops meaning much -
-	# a little twist about his nose barely tips his wings - so nothing was
-	# holding his wings level and he slowly rolled onto his side. While
-	# you're not asking for a bank (no sideways tilt), keep his wings level
-	# directly: turn him about his nose until his right-hand side is level.
-	if corkscrew_side == 0 and not on_ground and f.holding and absf(pen.raw_tilt_work().y) < 0.05:
-		var steep := clampf((absf(pitch_deg) - steep_level_from_deg) / maxf(max_nose_deg - steep_level_from_deg, 1.0), 0.0, 1.0)
-		if steep > 0.0:
-			turn.z += (steep_level_strength * f.body_right.y - steep_level_damping * spin.z) * steep
 	if corkscrew_side == 0 and not on_ground:
 		turn = _attitude_walls(f, turn)
 	var grounded := 1.0 if on_ground else 0.0
@@ -2196,155 +2074,8 @@ func _while_fallen() -> void:
 
 
 # =============================================================================
-# HOLD STEERING
+# THE CORKSCREW
 # =============================================================================
-
-## Hold steering. The pen's tilt turns the direction he holds: back / forward
-## turns it up / down, sideways turns it left / right (he banks into the
-## turn). Centered, the direction stays put, so he keeps flying the way he's
-## pointing - a climb stays a climb. Returns how hard his wings should pitch
-## (x) and roll (y) to fly his body along it.
-##
-## THE RULES for what he holds (see _pick_held_direction):
-##   1. Starting to hold (the pen just touched, or he just flew out of a
-##      hover or off the ground): the way he's pointing now - except coming
-##      out of a hover with the tilt centered, when he goes back to the climb
-##      angle he held before he slowed into it.
-##   2. Letting go of a tilt that had any forward/back in it: the way he's
-##      pointing now (you steered him there).
-##   3. Letting go of a sideways-only tilt (a turn): the climb angle he held
-##      before the turn, on his new heading. (In a steep turn his nose drifts
-##      up or down by itself; that drift isn't something you asked for.)
-##   4. With the tilt centered, nothing moves the held direction - not the
-##      air shoving his body for a moment (a straight-up launch swings his
-##      nose up 30 degrees), nor his own drift. He works back to it.
-##   5. Gliding low (pressure under 0.01, near the ground), the held direction
-##      can't climb above the landing flare angle.
-func _steer_hold(body_right: Vector3, body_fwd: Vector3, fold_cmd: float, both_flared: float, delta: float, speed: float) -> Vector2:
-	var t: Vector2 = pen.raw_tilt_work()    # x: + back (up), y: + right
-	var tilting := t.length() > 0.0
-	_pick_held_direction(tilting, t, body_right, body_fwd)
-	# The tail as a rudder (touch sticks' right stick sideways): while it's
-	# swinging him round, the held direction swings round with him (same
-	# climb angle, his new heading). Otherwise Hold steering would try to
-	# turn him back to the old heading - and with his nose up or down, that
-	# meant banking, so yawing alone slowly rolled him over.
-	if absf(pen.tail_yaw) > 0.01:
-		var face := Vector3(body_fwd.x, 0.0, body_fwd.z)
-		if face.length() > 0.05:
-			var climb := asin(clampf(_hold_d.y, -1.0, 1.0))
-			_hold_d = face.normalized() * cos(climb) + Vector3.UP * sin(climb)
-			var r0 := _hold_d.cross(Vector3.UP)
-			if r0.length() > 0.05:
-				r0 = r0.normalized()
-				_hold_r = r0 if r0.dot(_hold_r) >= 0.0 else -r0
-	# Turn the held direction: up / down about his wings' line, left / right
-	# about straight up.
-	if t.x != 0.0:
-		_hold_d = _hold_d.rotated(_hold_r, deg_to_rad(hold_pitch_rate) * t.x * delta)
-	var omega := deg_to_rad(hold_turn_rate) * t.y
-	if omega != 0.0:
-		_hold_d = _hold_d.rotated(Vector3.UP, -omega * delta)
-		_hold_r = _hold_r.rotated(Vector3.UP, -omega * delta)
-	_hold_d = _hold_d.normalized()
-	# The held direction never points steeper than Max Nose Deg up or down.
-	var top_sin := sin(deg_to_rad(max_nose_deg))
-	if absf(_hold_d.y) > top_sin:
-		var level := Vector3(_hold_d.x, 0.0, _hold_d.z)
-		if level.length() < 0.001:
-			level = Vector3(body_fwd.x, 0.0, body_fwd.z)
-		_hold_d = level.normalized() * cos(deg_to_rad(max_nose_deg)) + Vector3.UP * top_sin * signf(_hold_d.y)
-	# Rule 5, the landing flare (see Landing Flare Deg).
-	if landing_flare_height_ft > 0.0 and pen.pen_pressure < rig.flap_start_pressure:
-		var low := clampf(2.0 - height_above_ground_ft / landing_flare_height_ft, 0.0, 1.0)
-		var top := lerpf(90.0, landing_flare_deg, low)
-		if rad_to_deg(asin(clampf(_hold_d.y, -1.0, 1.0))) > top:
-			var flat := Vector3(_hold_d.x, 0.0, _hold_d.z).normalized()
-			if flat.length() > 0.01:
-				_hold_d = flat * cos(deg_to_rad(top)) + Vector3.UP * sin(deg_to_rad(top))
-	# While you tilt, the direction you're turning him toward can't run more
-	# than Hold Max Lead ahead of where he points (rule 4: not while centered).
-	var lead := _hold_d.angle_to(body_fwd)
-	if tilting and lead > deg_to_rad(hold_max_lead):
-		var axis := _hold_d.cross(body_fwd)
-		if axis.length() > 0.0001:
-			_hold_d = _hold_d.rotated(axis.normalized(), lead - deg_to_rad(hold_max_lead))
-	# His wings' line in the held attitude: always level (square to the held
-	# direction, across the horizon) - banking is added below. (Just keeping
-	# it square to the held direction let it tip over when the held direction
-	# was pulled sideways near vertical, and he slowly rolled onto his side.)
-	var level_r := _hold_d.cross(Vector3.UP)
-	if level_r.length() > 0.05:
-		level_r = level_r.normalized()
-		_hold_r = level_r if level_r.dot(_hold_r) >= 0.0 else -level_r
-	else:
-		_hold_r = (_hold_r - _hold_d * _hold_r.dot(_hold_d)).normalized()
-	# The attitude to fly: along the held direction, banked into the turn as
-	# much as the turn needs (tan(bank) = turn rate x speed / gravity).
-	var bank := clampf(atan(omega * speed / G), -deg_to_rad(hold_max_bank), deg_to_rad(hold_max_bank))
-	var rb := _hold_r.rotated(_hold_d, bank)
-	var ub := rb.cross(_hold_d)
-	var right0 := _fwd_flat.cross(Vector3.UP).normalized()
-	var target := Basis(rb, ub, -_hold_d) * Basis(right0, Vector3.UP, -_fwd_flat).inverse()
-	# How far he is off that attitude, as a turn in the world. His wings roll
-	# him by all of it (that's what banks him into the turn). But they pitch
-	# him only by the part that ISN'T a turn about straight up: banked into a
-	# turn, a pitch pull swings him round but also lifts his nose, so pulling
-	# to catch up with the turn's heading made him climb (about 8 degrees at
-	# a 66 degree bank, 30 degrees at full tilt). His bank already turns him
-	# at the turn's rate, so the pitch only has to hold his climb angle, and
-	# steep turns hold their height.
-	var w := _turn_world(target.orthonormalized())
-	var w_no_heading := w - Vector3.UP * w.dot(Vector3.UP)
-	var pitch := clampf(rad_to_deg(w_no_heading.dot(body_right)) / steer_pitch_full_at - (spin.x - _turn_ref.x) * steer_settle, -1.0, 1.0) * (1.0 - steer_brake_give * both_flared * (0.0 if pen.brake_keeps_nose else 1.0))
-	var roll := clampf(rad_to_deg(w.dot(body_fwd)) / steer_roll_full_at - spin.z * steer_settle, -1.0, 1.0) * (1.0 - absf(fold_cmd))
-	return Vector2(_stall_guard(pitch), roll)
-
-
-## Rules 1 to 3 above: picks the held direction when holding starts or a tilt
-## is let go, and keeps track of the tilt for when it is let go.
-func _pick_held_direction(tilting: bool, t: Vector2, body_right: Vector3, body_fwd: Vector3) -> void:
-	var starting := not _hold_active
-	var was_tilting := _hold_was_tilting and not starting   # (a fresh start has no earlier tilt)
-	var let_go := was_tilting and not tilting
-	if let_go and not _tilt_had_pitch:
-		# Rule 3: a turn let go - the climb angle from before the turn, on his
-		# new heading.
-		var face := Vector3(body_fwd.x, 0.0, body_fwd.z)
-		if face.length() > 0.05:
-			_hold_d = face.normalized() * cos(_tilt_start_pitch) + Vector3.UP * sin(_tilt_start_pitch)
-			var r0 := _hold_d.cross(Vector3.UP).normalized()
-			_hold_r = r0 if r0.dot(body_right) >= 0.0 else -r0
-	elif starting or let_go:
-		# Rules 1 and 2: the way he's pointing now, wings level (the right way
-		# up or upside down, as he is) ...
-		_hold_d = body_fwd
-		# ... except coming out of a hover with the tilt centered: the climb
-		# angle he held before (facing the way he faces now).
-		if starting and _hold_memory and not tilting:
-			var face2 := Vector3(body_fwd.x, 0.0, body_fwd.z)
-			if face2.length() > 0.05:
-				var m := deg_to_rad(_hold_memory_deg)
-				_hold_d = face2.normalized() * cos(m) + Vector3.UP * sin(m)
-		_hold_memory = false
-		var r := body_fwd.cross(Vector3.UP)
-		if r.length() < 0.2:
-			r = body_right - body_fwd * body_right.dot(body_fwd)
-		r = r.normalized()
-		if r.dot(body_right) < 0.0:
-			r = -r
-		_hold_r = r
-		_hold_active = true
-	# Keep track of the tilt: when it begins, the held climb angle then; and
-	# whether it has had any forward/back in it.
-	if tilting:
-		if not was_tilting:
-			_tilt_had_pitch = false
-			_tilt_start_pitch = asin(clampf(_hold_d.y, -1.0, 1.0))
-		if t.x != 0.0:
-			_tilt_had_pitch = true
-	_hold_was_tilting = tilting
-
 
 ## The corkscrew, each frame: counts how far round he has rolled, decides when
 ## to catch the spin so he comes out the right way up, and ends it.
@@ -2384,18 +2115,6 @@ func _corkscrew_update(f: Frame) -> void:
 	var fold := clampf(rig._wing_r, 0.0, 1.0) - clampf(rig._wing_l, 0.0, 1.0)
 	if (_cork_stopping and w < 0.3 and absf(fold) < 0.15) or _cork_turn_time > corkscrew_give_up_seconds:
 		corkscrew_side = 0
-		# Hold steering picks up from here, on his new heading: with Corkscrew
-		# Keeps Nose, at the nose angle he has now (only his wings level);
-		# otherwise at the climb angle he held before the corkscrew.
-		var face := Vector3(f.body_fwd.x, 0.0, f.body_fwd.z)
-		var climb := asin(clampf(f.body_fwd.y, -1.0, 1.0)) if corkscrew_keeps_nose else _cork_start_climb
-		if face.length() > 0.05:
-			_hold_d = face.normalized() * cos(climb) + Vector3.UP * sin(climb)
-			var r0 := _hold_d.cross(Vector3.UP).normalized()
-			_hold_r = r0 if r0.dot(f.body_right) >= 0.0 else -r0
-			_hold_active = true
-			_hold_was_tilting = false
-			_tilt_had_pitch = false
 
 
 ## True while the corkscrew's outside-wing stroke is pushing: it has some of
@@ -2459,30 +2178,6 @@ func _attitude_walls(f: Frame, turn: Vector3) -> Vector3:
 			w_turn += axis * deg_to_rad(over) * attitude_wall_strength
 	return Vector3(w_turn.dot(f.body_right), w_turn.dot(f.body_up), w_turn.dot(f.body_fwd))
 
-
-## The steering never pulls his wings past stalling (or pushes them past
-## stalling upside-down); it eases off as he nears it. (Except in a steep
-## climb or dive - see Stall Guard Off Steeper Than.)
-func _stall_guard(pitch: float) -> float:
-	# (No stall to guard against while his wings keep their lift.)
-	if wings_keep_lift:
-		return pitch
-	# (Path steeper than Stall Guard Off Steeper Than: the guard fades away.)
-	var path_deg := rad_to_deg(asin(clampf(velocity.normalized().y, -1.0, 1.0))) if velocity.length() > 0.5 else 0.0
-	var off := clampf((absf(path_deg) - stall_guard_off_steeper_than) / 20.0, 0.0, 1.0)
-	if off >= 1.0:
-		return pitch
-	var guard := stall_angle * 0.85 + 90.0 * off
-	if pitch > 0.0:
-		return minf(pitch, maxf((guard - angle_of_attack) / 5.0, 0.0))
-	elif pitch < 0.0:
-		return maxf(pitch, minf((-guard - angle_of_attack) / 5.0, 0.0))
-	return pitch
-
-
-# =============================================================================
-# HELPERS
-# =============================================================================
 
 ## The turn (about his own pitch / yaw / roll axes) that would bring him to
 ## "target", as an angle in radians per axis.

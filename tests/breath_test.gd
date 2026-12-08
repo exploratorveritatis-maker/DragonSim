@@ -18,7 +18,6 @@ var breath
 func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
 	game = load("res://scenes/mobile.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	await _wait(1.0)
 	fl = game.flight
@@ -157,7 +156,7 @@ func _restart() -> void:
 	sticks._hover_catch = false
 	sticks._hover_sinking = false
 	sticks._roll_armed = true
-	sticks._level_left = 0.0
+	sticks._level_firm = false
 	sticks._breath.held = false
 	sticks._glide.held = false
 	fl.restart()

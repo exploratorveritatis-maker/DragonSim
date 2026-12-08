@@ -10,7 +10,6 @@ var lines: Array[String] = []
 func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
 	var game = load("res://scenes/trial.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	for i in 10:
 		await get_tree().process_frame

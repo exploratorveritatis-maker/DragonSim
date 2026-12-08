@@ -1,23 +1,23 @@
 extends Node3D
 ## Pose Test
 ## ---------------------------------------------------------------------------
-## A test bench for the dragon's pose blending, before flight and pen controls
-## exist. Everything is built here in code: light, sky, the dragon, a target
-## to lock on to, a camera, and a control panel.
+## The PC test bench, and the base the phone game (mobile_game.gd) is built
+## on. Everything is built here in code: light, sky, land, wind, the dragon,
+## his flight, targets to lock on to, cameras, and the screen controls.
 ##
-## Left side panel  = CONTROLS: stand-ins for the S Pen (Slide field, Tilt
-##                    field, and a Hover / Touch / Pressure slider), plus look
-##                    and breath. They feed PenControls, the same script the
-##                    real pen will feed on the phone.
-## Right side panel = TUNING (every adjustable setting on the rig and breath).
+## The dragon is flown with the touch sticks (touch_controls.gd) - on the
+## PC, the mouse stands in for a thumb. The sticks write into the controls
+## state (pen_controls.gd), which works his wings and body.
+## Left side panel  = a few test controls (flight on/off, restart, flight
+##                    log, look, free camera, breath).
+## Right side panel = TUNING (every adjustable setting).
 ## Space bar (or the Breathe button) = the breath weapon button.
-## Right-drag to orbit the camera, mouse wheel to zoom.
+## Backspace = restart in the air. P = save the last 20 s of flight.
 ## ---------------------------------------------------------------------------
 
 # The pen scripts are loaded by file path, so they work even before the
 # Godot editor has registered their class names.
 const PenControlsScript := preload("res://scripts/pen_controls.gd")
-const PenFieldScript := preload("res://scripts/pen_field.gd")
 const HeadCameraScript := preload("res://scripts/head_camera.gd")
 const FlightScript := preload("res://scripts/flight.gd")
 const TouchControlsScript := preload("res://scripts/touch_controls.gd")
@@ -48,9 +48,7 @@ var gust_orbs          # orbs of light tumbling at the fronts of gusts (gust_orb
 var air_dust           # green and red dust in the good and bad air (air_dust.gd)
 var wing_trail         # the wide ribbon he leaves behind him (wing_trail.gd)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
-var pen               # a PenControls (see scripts/pen_controls.gd)
-var slide_field       # a PenField (see scripts/pen_field.gd)
-var tilt_field        # a PenField
+var pen               # the controls state the sticks write into (pen_controls.gd)
 ## Which land to fly over: the original test hills, the plateau trial
 ## (the cracked plateau, canyon, valley and lake - see trial_land.gd), or the
 ## canyon leg built from a density field (see density_leg.gd).
@@ -70,7 +68,6 @@ var tilt_field        # a PenField
 ## colours would mix up with the dust's. Untick to see both.
 @export var dust_hides_glows := true
 
-var pen_label: Label
 var sun_light: DirectionalLight3D
 var breath: DragonBreath
 var cam: OrbitCamera
@@ -78,8 +75,6 @@ var head_cam           # the game camera on a spring arm from his head (head_cam
 var target: Node3D
 var touch               # on-screen touch controls (touch_controls.gd)
 var targeting           # crosshair and auto lock-on (targeting.gd)
-var use_touch := false  # which control scheme is in use
-var _pen_slider: HSlider
 var flight            # flight physics (flight.gd)
 var hud: Label
 var _hud_vel := Vector3.INF     # his velocity, averaged for the readout (INF = not yet)
@@ -230,22 +225,10 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	# Show each field's current dead zone (it changes with the tuning sliders).
-	if slide_field:
-		slide_field.dead_zone = pen.slide_dead_zone if pen.pen_touching else pen.hover_dead_zone
-	if tilt_field:
-		tilt_field.dead_zone = pen.tilt_dead_zone
-		tilt_field.center_dead_zone = pen.tilt_center_dead_zone
-	# Breath button. With the S Pen, the side button can only be read while
-	# the tip is off the screen (hovering), so breath only works then. With
-	# the twin-stick touch controls, Space (or the Breathe button) still works.
-	_keyboard_pen(_delta)
+	# Breath: Space, the Breathe button, or the sticks' Breath button.
 	breath.carrier_velocity = flight.velocity * 0.3048 if flight.flying else Vector3.ZERO
 	var breath_pressed := Input.is_key_pressed(KEY_SPACE) or _ui_breath_down
-	if use_touch:
-		breath.set_button(breath_pressed or touch.breath_held)
-	else:
-		breath.set_button(breath_pressed and not pen.pen_touching)
+	breath.set_button(breath_pressed or (touch != null and touch.breath_held))
 	_update_hud()
 	_record_flight(_delta)
 	var names: Array[String] = ["Ready", "Inhaling", "Fireball", "Flamethrower", "Cooldown"]
@@ -258,96 +241,6 @@ func _process(_delta: float) -> void:
 	elif breath.state == DragonBreath.State.COOLDOWN:
 		extra = "  %.2f s" % breath.cooldown_left
 	status.text = "Breath: " + s + extra
-
-
-## --- Keyboard stand-ins for the pen (PC testing only) ---------------------
-## The mouse can only work one field at a time, but the real pen changes
-## pressure, slide and tilt all at once. These held keys let you combine them:
-## hold a key for one control while you drag a field (or hold other keys) for
-## the rest. While a key is held it takes over that control; let go and the
-## control goes back to what its field or slider shows.
-##   Pressure (held): H = Hover (pen lifted)   G = Glide (touching, below
-##             0.01)   R = Resting flight (0.01, the lazy flap)   F = Full (1)
-##   With none of those held: ' = more pressure, ; = less (moves the pressure
-##             slider itself, so it stays where you leave it)
-##   Tilt:     W = forward (nose down)   S = back (nose up)   A / D = lean
-##   Slide:    I = forward (tuck)   K = back (flare / brake)   J / L = left / right
-## (These are polled every frame rather than read as events, so they work even
-## while a slider or field has the keyboard focus.)
-## How fast ' and ; move the pressure slider, in whole slider lengths per
-## second (the slider runs Hover, Touch, then 0.01 up to 1).
-@export_range(0.05, 2.0, 0.05) var key_pressure_rate: float = 0.4
-## How far a held key pushes the tilt and slide (1 = all the way to the edge).
-@export_range(0.1, 1.0, 0.05) var key_tilt_amount: float = 1.0
-@export_range(0.1, 1.0, 0.05) var key_slide_amount: float = 1.0
-var _key_pressure_held := false
-var _key_tilt_held := false
-var _key_slide_held := false
-
-func _keyboard_pen(delta: float) -> void:
-	if use_touch or pen == null:
-		return
-	# Pressure state keys. If several are held, the later one in this list
-	# wins (H, pen lifted, beats them all).
-	var key_pr := -1.0
-	if Input.is_key_pressed(KEY_G):
-		key_pr = 0.001   # Glide: touching, below 0.01
-	if Input.is_key_pressed(KEY_R):
-		key_pr = 0.01    # Resting flight: the lazy flap
-	if Input.is_key_pressed(KEY_F):
-		key_pr = 1.0     # Full pressure
-	if Input.is_key_pressed(KEY_H):
-		key_pr = 0.0     # Hover: pen lifted
-	# A tilt or slide key (W/A/S/D, I/J/K/L) on its own, with the slider on
-	# Hover, touches the pen at gliding pressure - a real pen has to touch the
-	# screen to tilt or slide. (This is what lets I run him along the ground.)
-	var tilt_key := Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_I) or Input.is_key_pressed(KEY_J) or Input.is_key_pressed(KEY_K) or Input.is_key_pressed(KEY_L)
-	if key_pr < 0.0 and tilt_key and _pen_slider.value < HOVER_END:
-		key_pr = 0.001
-	# With no state key held, ' and ; slide the pressure slider up and down.
-	if key_pr < 0.0 and not _key_pressure_held:
-		var nudge := (1.0 if Input.is_key_pressed(KEY_APOSTROPHE) else 0.0) - (1.0 if Input.is_key_pressed(KEY_SEMICOLON) else 0.0)
-		if nudge != 0.0:
-			_pen_slider.value = clampf(_pen_slider.value + nudge * key_pressure_rate * delta, 0.0, 1.0)
-	if key_pr >= 0.0:
-		pen.pen_touching = key_pr > 0.0
-		pen.pen_pressure = key_pr
-		pen_label.text = "Pen (key): " + ("Hover (lifted)" if key_pr == 0.0 else "pressure %.3f" % key_pr)
-		_set_slide_field_mode(pen.pen_touching)
-		_key_pressure_held = true
-	elif _key_pressure_held:
-		_key_pressure_held = false
-		_on_pen_slider(_pen_slider.value)   # back to the slider's setting
-	# Tilt and slide: each axis a key is pressing on is taken over; an axis
-	# no key is pressing keeps its field's value.
-	var t := _key_axes(KEY_A, KEY_D, KEY_W, KEY_S)
-	if t != Vector3.ZERO or _key_tilt_held:
-		var tv: Vector2 = tilt_field.value
-		if t.z > 0.0:
-			tv.x = t.x * key_tilt_amount
-		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_S):
-			tv.y = t.y * key_tilt_amount
-		pen.pen_tilt = tv
-		_key_tilt_held = t != Vector3.ZERO
-	var sl := _key_axes(KEY_J, KEY_L, KEY_I, KEY_K)
-	if sl != Vector3.ZERO or _key_slide_held:
-		var sv: Vector2 = slide_field.value
-		if sl.z > 0.0:
-			sv.x = sl.x * key_slide_amount
-		if Input.is_key_pressed(KEY_I) or Input.is_key_pressed(KEY_K):
-			sv.y = sl.y * key_slide_amount
-		pen.pen_slide = sv
-		_key_slide_held = sl != Vector3.ZERO
-
-
-## Reads four keys as a direction: x = right minus left, y = forward minus
-## back (forward is +1, matching the fields), z = 1 if left or right is held.
-func _key_axes(left: Key, right: Key, fwd: Key, back: Key) -> Vector3:
-	var x := (1.0 if Input.is_key_pressed(right) else 0.0) - (1.0 if Input.is_key_pressed(left) else 0.0)
-	var y := (1.0 if Input.is_key_pressed(fwd) else 0.0) - (1.0 if Input.is_key_pressed(back) else 0.0)
-	var held := 1.0 if (Input.is_key_pressed(left) or Input.is_key_pressed(right)) else 0.0
-	var any := held + (1.0 if (Input.is_key_pressed(fwd) or Input.is_key_pressed(back)) else 0.0)
-	return Vector3(x, y, held) if any > 0.0 else Vector3.ZERO
 
 
 ## A note on the readout for a few seconds after he touches down.
@@ -439,7 +332,6 @@ func _hit_note() -> String:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	# (Restart is Backspace: R is the Resting-flight pressure key.)
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_BACKSPACE:
 		flight.restart()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_P:
@@ -457,12 +349,12 @@ func _record_flight(delta: float) -> void:
 		return
 	_log_timer = 0.1
 	var v: Vector3 = flight.velocity
-	_flight_log.append("t %6.1f | pen %s pressure %.3f tilt (%.2f, %.2f) slide (%.2f, %.2f) | wings asked L %.2f R %.2f shown L %.2f R %.2f stroke %.2f | work pitch %.2f roll %.2f | pitch %+.0f lean %+.0f spin %s | speed %d mph climb %+.0f ft/s height %d ft nose-vs-path %+.0f | hover %.2f ground %s | held %s hang %.2f | head look yaw %+.0f pitch %+.0f (asked %+.0f, %+.0f) phone tilt (%.2f, %.2f) | fps %d" % [
-		_log_clock, "touch" if pen.pen_touching else "HOVER", pen.pen_pressure, pen.pen_tilt.x, pen.pen_tilt.y, pen.pen_slide.x, pen.pen_slide.y,
+	_flight_log.append("t %6.1f | pen %s pressure %.3f tilt (%.2f, %.2f) slide (%.2f, %.2f) | wings asked L %.2f R %.2f shown L %.2f R %.2f stroke %.2f | work pitch %.2f roll %.2f | pitch %+.0f lean %+.0f spin %s | speed %d mph climb %+.0f ft/s height %d ft nose-vs-path %+.0f | hover %.2f ground %s | hang %.2f | head look yaw %+.0f pitch %+.0f (asked %+.0f, %+.0f) phone tilt (%.2f, %.2f) | fps %d" % [
+		_log_clock, "sticks" if pen.pen_touching else "let go", pen.pen_pressure, pen.pen_tilt.x, pen.pen_tilt.y, pen.pen_slide.x, pen.pen_slide.y,
 		rig.wing_left, rig.wing_right, rig._wing_l, rig._wing_r, rig._stroke, pen.pitch_work, pen.roll_work,
 		flight.pitch_deg, flight.lean_deg, flight.spin, int(v.length() / 1.46667), v.y, int(flight.position_ft.y), flight.angle_of_attack,
 		flight.hang_pose, flight.on_ground,
-		("%+.0f deg" % rad_to_deg(asin(clampf(flight._hold_d.y, -1.0, 1.0)))) if flight._hold_active else "none", flight._hang,
+		flight._hang,
 		rig._look_yaw, rig._look_pitch, rig.look_yaw_target, rig.look_pitch_target, pen.phone_tilt.x, pen.phone_tilt.y, Engine.get_frames_per_second()])
 	while _flight_log.size() > 200:
 		_flight_log.pop_front()
@@ -629,25 +521,12 @@ func _build_ui() -> void:
 	targeting.rig = rig
 	targeting.breath = breath
 	layer.add_child(targeting)
-	# Touch controls (hidden unless chosen below).
+	# The touch sticks (the mouse stands in for a thumb on the PC).
 	touch = TouchControlsScript.new()
 	touch.pen = pen
 	touch.flight = flight
-	touch.visible = false
 	layer.add_child(touch)
 	_header(left, "Controls")
-	var scheme := OptionButton.new()
-	scheme.add_item("Controls: S Pen (fields below)")
-	scheme.add_item("Controls: touch sticks (floating; left = nose & bank, right = throttle, brake & yaw)")
-	scheme.item_selected.connect(func(i):
-		use_touch = i == 1
-		touch.visible = use_touch
-		if not use_touch:
-			# Back to the pen fields: take the pen state from them again.
-			pen.pen_tilt = tilt_field.value
-			pen.pen_slide = slide_field.value
-			_on_pen_slider(_pen_slider.value))
-	left.add_child(scheme)
 	var fly_box := CheckBox.new()
 	fly_box.text = "Flight physics on (Backspace = restart in the air)"
 	fly_box.button_pressed = true
@@ -661,29 +540,6 @@ func _build_ui() -> void:
 	log_btn.text = "Save last 20 s of flight (P)"
 	log_btn.pressed.connect(_save_flight_log)
 	left.add_child(log_btn)
-	# --- S Pen stand-ins --------------------------------------------------
-	_pen_pressure_slider(left)
-	slide_field = PenFieldScript.new()
-	_set_slide_field_mode(false)
-	slide_field.changed.connect(func(v): pen.pen_slide = v)
-	left.add_child(slide_field)
-	tilt_field = PenFieldScript.new()
-	tilt_field.title = "TILT (dragon)"
-	tilt_field.edge_labels = ["forward: nose down", "back: nose up", "lean L", "lean R"]
-	tilt_field.changed.connect(func(v): pen.pen_tilt = v)
-	left.add_child(tilt_field)
-	# Stand-in for tilting the PHONE itself (its motion sensor): turns his head
-	# while flying, with either control scheme.
-	var phone_field = PenFieldScript.new()
-	phone_field.title = "PHONE TILT (head)"
-	phone_field.edge_labels = ["top away: look down", "top toward you: look up", "look L", "look R"]
-	phone_field.changed.connect(func(v): pen.phone_tilt = v)
-	left.add_child(phone_field)
-	_set_slide_field_mode(pen.pen_touching)
-	var hint := Label.new()
-	hint.text = "Click or drag in a field; the dot stays put.\nDouble-click a field to center it.\nHover: the pad turns his head; the camera follows it.\nKEYS (hold, to combine with the mouse):\n  pressure H hover  G glide  R rest (0.01)  F full\n  ' / ; = more / less pressure (stays)\n  tilt W/S fwd/back  A/D lean   slide I/K tuck/brake  J/L\n  on the ground: I run  K stop  J/L turn  W/A/S/D look"
-	hint.modulate = Color(1, 1, 1, 0.6)
-	left.add_child(hint)
 	# --- Other controls ---------------------------------------------------
 	_control_slider(left, "Look left / right (deg)", -120.0, 120.0, 1.0, func(v): rig.look_yaw_target = v)
 	_control_slider(left, "Look down / up (deg)", -90.0, 90.0, 1.0, func(v): rig.look_pitch_target = v)
@@ -694,7 +550,7 @@ func _build_ui() -> void:
 		head_cam.current = not on)
 	left.add_child(free_cam)
 	var btn := Button.new()
-	btn.text = "Breath button (hold) - or hold Space. S Pen: only while hovering"
+	btn.text = "Breath button (hold) - or hold Space"
 	btn.custom_minimum_size.y = 44
 	btn.button_down.connect(func(): _ui_breath_down = true)
 	btn.button_up.connect(func(): _ui_breath_down = false)
@@ -714,7 +570,7 @@ func _build_ui() -> void:
 	_tuning_for(right, targeting)
 	_header(right, "Tuning: touch controls")
 	_tuning_for(right, touch)
-	_header(right, "Tuning: pen")
+	_header(right, "Tuning: controls state (wings, head)")
 	_tuning_for(right, pen)
 	_header(right, "Tuning: head camera")
 	_tuning_for(right, head_cam)
@@ -752,66 +608,6 @@ func _header(box: VBoxContainer, text: String) -> void:
 	l.text = text
 	l.add_theme_font_size_override("font_size", 18)
 	box.add_child(l)
-
-
-## The pen's contact slider. From the left: Hover (pen above the screen),
-## Touch (tip resting on the screen below 0.01 pressure, which glides with
-## wing control), then pressure from 0.01 up to 1 in thousandths.
-## (The Hover and Touch zones are wide so they are easy to click.)
-const HOVER_END := 0.1
-const TOUCH_END := 0.2
-
-func _pen_pressure_slider(box: VBoxContainer) -> void:
-	pen_label = Label.new()
-	box.add_child(pen_label)
-	var s := HSlider.new()
-	s.min_value = 0.0
-	s.max_value = 1.0
-	s.step = 0.0001
-	s.value = 0.0
-	s.custom_minimum_size.y = 28
-	s.value_changed.connect(_on_pen_slider)
-	box.add_child(s)
-	_pen_slider = s
-	var marks := Label.new()
-	marks.text = "Hover | Touch | 0.01 ------------ pressure ------------ 1"
-	marks.modulate = Color(1, 1, 1, 0.6)
-	marks.add_theme_font_size_override("font_size", 11)
-	box.add_child(marks)
-	_on_pen_slider(0.0)
-
-
-func _on_pen_slider(v: float) -> void:
-	if v < HOVER_END:
-		pen.pen_touching = false
-		pen.pen_pressure = 0.0
-		pen_label.text = "Pen: Hover (not touching)"
-	elif v < TOUCH_END:
-		pen.pen_touching = true
-		pen.pen_pressure = 0.001
-		pen_label.text = "Pen: Touch (below 0.01, gliding)"
-	else:
-		var pr := snappedf(lerpf(0.01, 1.0, (v - TOUCH_END) / (1.0 - TOUCH_END)), 0.001)
-		pen.pen_touching = true
-		pen.pen_pressure = pr
-		pen_label.text = "Pen: pressure %.3f" % pr
-	_set_slide_field_mode(pen.pen_touching)
-
-
-## The Slide field is the pad under the pen. Touching, it works the wings;
-## hovering, it is the hover spot that steers the camera (and Tilt is ignored).
-func _set_slide_field_mode(touching: bool) -> void:
-	if slide_field == null:
-		return
-	if touching:
-		slide_field.title = "SLIDE (wings)"
-		slide_field.edge_labels = ["forward: tuck", "back: flare", "left", "right"]
-	else:
-		slide_field.title = "HOVER SPOT (head + camera)"
-		slide_field.edge_labels = ["head down", "head up", "head L", "head R"]
-	slide_field.queue_redraw()
-	if tilt_field:
-		tilt_field.active = touching
 
 
 func _control_slider(box: VBoxContainer, label: String, lo: float, hi: float, step: float, on_change: Callable) -> void:

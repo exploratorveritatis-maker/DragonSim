@@ -14,7 +14,6 @@ var lines: Array[String] = []
 
 func _ready() -> void:
 	var game = load("res://scenes/trial.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	for k in 30:
 		await get_tree().process_frame

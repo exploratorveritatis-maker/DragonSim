@@ -39,7 +39,6 @@ var route_along: PackedFloat32Array = PackedFloat32Array()  # distance along the
 
 func _ready() -> void:
 	game = load("res://scenes/canyon_leg.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	leg = game.world_terrain
 	process_mode = Node.PROCESS_MODE_ALWAYS

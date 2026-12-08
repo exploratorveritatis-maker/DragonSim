@@ -15,7 +15,6 @@ var wind
 func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
 	game = load("res://scenes/mobile.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	await _wait(1.0)
 	fl = game.flight
@@ -114,7 +113,7 @@ func _restart() -> void:
 	sticks._mph_avg = -1.0
 	sticks._cruise_trim = 0.0
 	sticks._hovering = false
-	sticks._level_left = 0.0
+	sticks._level_firm = false
 	fl.restart()
 	await _wait(0.3)
 

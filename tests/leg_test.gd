@@ -21,7 +21,6 @@ var leg
 func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
 	game = load("res://scenes/canyon_leg.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	leg = game.world_terrain
 	# (The test keeps running while the game is paused for the build.)

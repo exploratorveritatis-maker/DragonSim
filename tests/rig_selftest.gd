@@ -1,7 +1,7 @@
 extends Node3D
 
 # (Loaded only so a mistake in the phone-only scripts shows up here too.)
-const _PenReaderCheck := preload("res://scripts/pen_reader.gd")
+const _PhoneTiltCheck := preload("res://scripts/phone_tilt.gd")
 const _TouchCheck := preload("res://scripts/touch_controls.gd")
 const _TargetingCheck := preload("res://scripts/targeting.gd")
 const _PoseTestCheck := preload("res://scripts/pose_test.gd")

@@ -8,7 +8,6 @@ var game
 
 func _ready() -> void:
 	game = load("res://scenes/mobile.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	await _real(2.0)
 	for on in [true, false, true]:

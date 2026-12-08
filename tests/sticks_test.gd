@@ -15,13 +15,12 @@ var sticks
 func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
 	game = load("res://scenes/mobile.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	await _wait(1.0)
 	fl = game.flight
 	sticks = game.sticks
 	sticks.invert_pitch = false   # (the tests push up to climb)
-	lines.append("controls: sticks visible %s, pen pad visible %s, pen reader on %s" % [sticks.visible, game.pad.visible, game.reader.enabled])
+	lines.append("controls: sticks visible %s" % sticks.visible)
 
 	# Plain glide, no sticks (baseline for the barrel roll's sideways shift).
 	await _restart()

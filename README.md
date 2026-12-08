@@ -1,17 +1,19 @@
 # DragonSim
 
-A dragon rider game for Godot 4.6, flown with the S Pen.
+A dragon racing and dogfight game for Godot 4.6, flown with touch sticks on a phone.
 
 ## Scenes
 
-- **scenes/pose_test.tscn**: the PC test scene (the main scene, F5). It has side panels with stand-ins for the pen, keyboard controls and every tuning setting.
-- **scenes/mobile.tscn**: the phone layout. It has a pen pad in a bottom corner and a LAYOUT button in the top corner that pauses the game so you can drag the pad somewhere else and resize it. Run this one on the phone; on the phone it reads the real S Pen.
+- **scenes/trial.tscn**: the plateau, mountains and valley map, with the phone layout (touch sticks, Breath and Glide buttons, a LAYOUT button that pauses the game so you can move the buttons and pick the stick layout).
+- **scenes/canyon_leg.tscn**: the canyon leg built from a density field, with the phone layout.
+- **scenes/mobile.tscn**: the phone layout over the original test hills.
+- **scenes/pose_test.tscn**: the PC test scene (the main scene, F5): the same game with side panels holding every tuning setting. The mouse stands in for a thumb on the sticks.
 - **scenes/terrain_edit.tscn**: the Terrain3D node. Open it in the editor to sculpt or paint the land. The game loads whatever you save there.
 
 ## Folders
 
-- **scripts/**: all game code, commented throughout.
-- **tests/**: test tools, not part of the game. rig_selftest.tscn is the full checklist (about 5 minutes); flight_probe.tscn is a quick tool for checking one move at a time.
+- **scripts/**: all game code, commented throughout. touch_controls.gd is the sticks; pen_controls.gd is the controls state they write into (the name is left over from the S Pen, which the game no longer uses); flight.gd is the flight physics; wind_field.gd is the air.
+- **tests/**: test tools, not part of the game. Each writes a report into tests/. controls_test.tscn checks the stick controls; rig_selftest.tscn is the old full checklist.
 - **terrain_data/**: the saved land (Terrain3D regions).
 - **models/**: the dragon model and its textures.
 - **addons/terrain_3d/**: the Terrain3D add-on (version 1.1), with its Android libraries.

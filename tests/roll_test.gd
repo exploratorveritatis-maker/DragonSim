@@ -16,7 +16,6 @@ var sticks
 func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
 	game = load("res://scenes/mobile.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	await _wait(1.0)
 	fl = game.flight
@@ -84,7 +83,7 @@ func _ready() -> void:
 			await get_tree().process_frame
 			ta += minf(get_process_delta_time(), 0.05)
 			if ta >= ma:
-				after += " %.1fs lean %+.0f roll %+.0f/s pitch %+.0f %s" % [ta, fl.lean_deg, rad_to_deg(fl.spin.z), fl.pitch_deg, "L" if sticks._level_left > 0.0 else ("T" if game.pen.pen_touching else "-")]
+				after += " %.1fs lean %+.0f roll %+.0f/s pitch %+.0f %s" % [ta, fl.lean_deg, rad_to_deg(fl.spin.z), fl.pitch_deg, "L" if sticks._level_firm else ("T" if game.pen.pen_touching else "-")]
 				ma += 0.2
 		lines.append("CORKSCREW %s%s%s: rolled %.0f deg in %.2f s, came out leaning %+.0f; path turned %+.0f deg by then (%+.0f deg 1 s later, lean %+.0f); felt G %.1f to %.1f; height %+.0f ft; speed %.0f -> %.0f mph" % ["RIGHT" if side > 0 else "LEFT", " + tail held" if tail else "", (" after banking %.1f s" % pre) if pre > 0.0 else "", rolled, cork_s, lean_end, turn_end, _turned(b), fl.lean_deg, g_lo, g_hi, h_end, b.speed, v_end])
 		lines.append(trace)
@@ -113,7 +112,7 @@ func _restart() -> void:
 	sticks._accel_was = 0
 	sticks._mph_avg = -1.0
 	sticks._roll_armed = true
-	sticks._level_left = 0.0
+	sticks._level_firm = false
 	fl.restart()
 	await _wait(0.3)
 

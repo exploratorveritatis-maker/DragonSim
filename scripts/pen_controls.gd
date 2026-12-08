@@ -1,29 +1,24 @@
 class_name PenControls
 extends Node
-## Pen Controls
+## Controls State (the file and the "pen" name are from the S Pen this was
+## first built for; the game is touch sticks only now)
 ## ---------------------------------------------------------------------------
-## Turns what the S Pen is doing into what the dragon does. The rules:
+## The state the touch sticks (touch_controls.gd) write into each frame, and
+## what turns it into the dragon's wings and head:
 ##
-##   Pen TILT     controls the dragon's TILT (his whole body angle).
-##   Pen SLIDE    controls the wings' TUCK and FLARE.
-##   Pen PRESSURE controls the wingbeat EFFORT.
-##   Pen HOVER    (tip above the screen, not touching) is CAMERA ONLY: where
-##                the tip hovers over the pad turns his HEAD (forward = head
-##                tilts forward/down, back = head tilts back/up, left and right
-##                turn it), and the camera rides on a spring arm from the top of
-##                his head (see head_camera.gd), so the head moves the camera.
-##                Nothing else moves: he glides with his wings in the glide pose
-##                and keeps his current body angle.
+##   pen_touching  - true while the sticks are flying him (false = let go).
+##   pen_pressure  - the wingbeat EFFORT (0 = glide, 0.01 = the lazy flap
+##                   that holds his speed, 1 = his hardest).
+##   pen_slide     - the wings' TUCK (+y), FLARE (-y) and one-wing folds or
+##                   flares (x).
+##   direct_...    - the sticks' direct steering: how hard his wings pitch
+##                   and roll, and (Tilt steering) the roll / pitch / yaw
+##                   speeds Flight snaps him to.
+##   tail_yaw      - the tail as a rudder.
+##   phone_tilt    - the phone tipped (phone_tilt.gd): turns his head.
 ##
-## The pen's state is written into the four "pen state" variables below by
-## whatever is reading the pen: the mouse fields in the Pose Test for now, and
-## the real S Pen on the phone later. This script does not care which.
-##
-## In flight, the tilt steers him with Hold steering (flight.gd): back /
-## forward turns his path up / down, sideways turns him left / right, and
-## centered he holds the direction he's pointing. The wings only flare or tuck
-## when the slide moves. On the pose bench (no flight), the tilt just turns
-## the whole model so the angles can be seen.
+## Flight (flight.gd) works out what the air does with his wings and moves
+## him. On his feet, pen_tilt and pen_slide run and turn him.
 ## ---------------------------------------------------------------------------
 
 ## The rig this drives. Set by whoever creates this node.
@@ -253,12 +248,6 @@ var _pitch := 0.0                 # current smoothed nose-up angle, degrees
 var _fold_side := 0.0             # side slide: + = right wing folded (rolls right), - = left
 var _wing_pitch_work := 0.0       # how hard the wings are pitching him, -1 (down) to 1 (up)
 var _wing_lean_work := 0.0        # how hard the wings are leaning him, -1 (left) to 1 (right)
-## Written by flight.gd while Hold steering is flying him: how hard it's
-## working the wings (-1..1, same meaning as pitch_work and roll_work), so the
-## wings are seen twisting the way the body is being turned.
-var steer_pitch_work := 0.0
-var steer_lean_work := 0.0
-var steering_now := false
 ## Set by flight.gd: true while he's on his feet. Then the slide runs and
 ## turns him (flight.gd reads it) instead of working the wings, and the tilt
 ## turns his head. After a take-off the slide stays off the wings until it
@@ -377,10 +366,6 @@ func _drive_tilt(delta: float, use_pen: bool) -> void:
 			# (Touch sticks, direct layouts: straight from the sticks.)
 			want_pitch_work = direct_pitch
 			want_lean_work = direct_roll
-		elif use_pen and steering_now:
-			# Hold steering is flying him: flight.gd works out what the wings do.
-			want_pitch_work = steer_pitch_work
-			want_lean_work = steer_lean_work
 		elif use_pen:
 			var t := _tilt_after_dead_zones()
 			want_pitch_work = -t.y
@@ -472,14 +457,6 @@ func slide_run_amount() -> float:
 ## On the ground: how far the slide is pushed right (+) or left (-), -1..1.
 func slide_turn_amount() -> float:
 	return _past_dead_zone(pen_slide.x, slide_dead_zone, slide_full_reach) if pen_touching else 0.0
-
-
-## The pen's raw tilt as wing work (pitch: + nose up; roll: + right), without
-## any steering - used in the hover and on the ground, where the tilt still
-## tilts him directly.
-func raw_tilt_work() -> Vector2:
-	var t := _tilt_after_dead_zones()
-	return Vector2(-t.y, t.x)
 
 
 ## HOVER -> head. The hover spot sets where the head points: centered =

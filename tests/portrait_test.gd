@@ -11,7 +11,6 @@ var game
 func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mobile_layout.cfg"))
 	game = load("res://scenes/mobile.tscn").instantiate()
-	game.start_controls = 1
 	add_child(game)
 	for shape in [["portrait", Vector2i(450, 975)], ["landscape", Vector2i(975, 450)]]:
 		DisplayServer.window_set_size(shape[1])
