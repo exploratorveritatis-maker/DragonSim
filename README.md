@@ -4,6 +4,8 @@ A dragon racing and dogfight game for Godot 4.6, flown with touch sticks on a ph
 
 ## Scenes
 
+- **scenes/track_1.tscn**: Track 1, a one-minute race with the phone layout. Start standing on a cliff top, run off the edge (or take off) and dive, fly through the numbered rings in order to the finish. The clock starts when you move; RESTART (top corner) starts over. The course is laid out in scripts/track_land.gd, the race in scripts/race.gd.
+- **scenes/sky_test.tscn**: the wind solver's test ground, with boost gates and lift arrows.
 - **scenes/trial.tscn**: the plateau, mountains and valley map, with the phone layout (touch sticks, Breath and Glide buttons, a LAYOUT button that pauses the game so you can move the buttons and pick the stick layout).
 - **scenes/canyon_leg.tscn**: the canyon leg built from a density field, with the phone layout.
 - **scenes/mobile.tscn**: the phone layout over the original test hills.

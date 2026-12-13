@@ -241,14 +241,29 @@ func _stack_readouts() -> void:
 	var ins := _insets()
 	# (Kept clear of the LAYOUT button in its top corner.)
 	var clear := _layout_btn.size.x + 8.0 if _layout_btn.visible else 0.0
-	hud.offset_left = ins.x + (clear if layout_button_corner == 1 else 0.0)
-	hud.offset_right = -ins.z - (clear if layout_button_corner == 0 else 0.0)
+	# (On a track, the race's RESTART button sits in the other top corner,
+	# the same size as LAYOUT; the readout keeps clear of it too.)
+	var other := 0.0
+	if race != null and race.restart_button != null:
+		var b: Button = race.restart_button
+		b.size = _layout_btn.size
+		b.add_theme_font_size_override("font_size", int(layout_button_size * 0.35))
+		var screen := get_viewport().get_visible_rect().size
+		b.position = Vector2(ins.x if layout_button_corner == 0 else screen.x - ins.z - b.size.x, ins.y)
+		if not sticks.keep_clear.has(b):
+			sticks.keep_clear.append(b)
+		other = b.size.x + 8.0
+	hud.offset_left = ins.x + (clear if layout_button_corner == 1 else other)
+	hud.offset_right = -ins.z - (clear if layout_button_corner == 0 else other)
 	hud.offset_top = ins.y - edge_gap + 6.0
 	hud.offset_bottom = hud.offset_top
 	var below: float = hud.offset_top + hud.size.y + 6.0
 	attitude_readout.top_gap = below
 	status.offset_top = below + attitude_readout.dial_size + 6.0
 	status.offset_bottom = status.offset_top
+	if race != null:
+		# The race clock under the breath state.
+		race.clock_top = status.offset_top + status.size.y + 6.0
 
 
 ## Puts the sticks' buttons and the LAYOUT button on the screen. Run at the

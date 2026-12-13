@@ -27,6 +27,8 @@ const DensityLegScript := preload("res://scripts/density_leg.gd")
 const SkyTestScript := preload("res://scripts/sky_test_land.gd")
 const AirSolverScript := preload("res://scripts/air_solver.gd")
 const BoostPadsScript := preload("res://scripts/boost_pads.gd")
+const TrackLandScript := preload("res://scripts/track_land.gd")
+const RaceScript := preload("res://scripts/race.gd")
 const AttitudeIndicatorScript := preload("res://scripts/attitude_indicator.gd")
 const WindFieldScript := preload("res://scripts/wind_field.gd")
 const WindStreaksScript := preload("res://scripts/wind_streaks.gd")
@@ -51,16 +53,18 @@ var gust_orbs          # orbs of light tumbling at the fronts of gusts (gust_orb
 var air_dust           # green and red dust in the good and bad air (air_dust.gd)
 var wing_trail         # the wide ribbon he leaves behind him (wing_trail.gd)
 var air_solver         # the solved air round the rock (air_solver.gd; the sky test)
-var boost_pads         # boost gates and lift arrows (boost_pads.gd; the sky test)
+var boost_pads         # boost gates and lift arrows (boost_pads.gd; the sky test and tracks)
+var race               # the race: clock, rings, finish (race.gd; tracks only)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
 var pen               # the controls state the sticks write into (pen_controls.gd)
 ## Which land to fly over: the original test hills, the plateau trial
 ## (the cracked plateau, canyon, valley and lake - see trial_land.gd), or the
-## canyon leg built from a density field (see density_leg.gd).
-@export_enum("Test hills", "Plateau trial", "Canyon leg (density field)", "Sky test (solved air)") var land: int = 0
+## canyon leg built from a density field (see density_leg.gd), the sky test
+## (see sky_test_land.gd), or a race track (see track_land.gd and race.gd).
+@export_enum("Test hills", "Plateau trial", "Canyon leg (density field)", "Sky test (solved air)", "Track 1 (race)") var land: int = 0
 ## Sky test: how high he starts (feet).
 @export_range(20.0, 2000.0, 10.0) var sky_test_start_height_ft: float = 250.0
-## Sky test: the plain wind's speed (mph). The rock's boosts scale with it:
+## Sky test and tracks: the plain wind's speed (mph). The rock's boosts scale with it:
 ## a squeeze that adds 10% adds 3 mph to a 30 mph wind (before Boost Gain).
 @export_range(0.0, 80.0, 1.0) var sky_test_wind_mph: float = 30.0
 ## On the plateau trial, how high above the rim he starts (feet). He starts
@@ -105,7 +109,7 @@ func _ready() -> void:
 		world_terrain.terrain.collision_target = rig
 	# The canyon leg (and the sky test's course) runs the way he starts out
 	# facing.
-	if land == 2 or land == 3:
+	if land >= 2:
 		world_terrain.face(rig.get_forward_world())
 	breath = DragonBreath.new()
 	breath.name = "DragonBreath"
@@ -125,6 +129,11 @@ func _ready() -> void:
 		flight.start_height_ft = trial_start_height_ft
 	elif land == 3:
 		flight.start_height_ft = sky_test_start_height_ft
+	elif land == 4:
+		# A race track: he starts standing on the start mesa, and running
+		# off its edge launches him into the dive.
+		flight.start_on_ground = true
+		flight.ledges_launch_him = true
 	add_child(flight)
 	# The wind, the streaks that show its rising and sinking currents close
 	# by, the air sight's glows that show the useful currents far around, and
@@ -136,11 +145,11 @@ func _ready() -> void:
 	add_child(wind)
 	# On the canyon leg, the main wind blows at his back, up the canyon. (A
 	# wind blowing FROM compass angle a moves toward (sin a, -cos a).)
-	if land == 2 or land == 3:
+	if land >= 2:
 		var fw: Vector3 = rig.get_forward_world()
 		wind.wind_from_deg = fposmod(rad_to_deg(atan2(fw.x, -fw.z)), 360.0)
-	if land == 3:
-		# The sky test: the air is solved from the rock, for one steady wind
+	if land >= 3:
+		# The sky test and tracks: the air is solved from the rock, for one steady wind
 		# (no wandering), on the graphics card while the game starts.
 		wind.direction_wander_deg = 0.0
 		wind.strength_wander = 0.0
@@ -200,7 +209,7 @@ func _ready() -> void:
 	wing_trail.name = "WingTrail"
 	wing_trail.flight = flight
 	add_child(wing_trail)
-	if show_air_dust and (land == 1 or land == 3):
+	if show_air_dust and (land == 1 or land >= 3):
 		air_dust = AirDustScript.new()
 		air_dust.name = "AirDust"
 		air_dust.wind_field = wind
@@ -253,6 +262,22 @@ func _ready() -> void:
 	cam.set_forward(rig.get_forward_world())
 	pen.begin()
 	flight.begin()
+	if land == 4:
+		# The race (after Flight has begun, since it puts him on the start).
+		race = RaceScript.new()
+		race.name = "Race"
+		race.land = world_terrain
+		race.flight = flight
+		race.game = self
+		add_child(race)
+
+
+## Restart: back to the start (on a track, the race starts over too).
+func restart_run() -> void:
+	if race != null:
+		race.reset()
+	else:
+		flight.restart()
 
 
 func _process(_delta: float) -> void:
@@ -366,7 +391,7 @@ func _hit_note() -> String:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_BACKSPACE:
-		flight.restart()
+		restart_run()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_P:
 		_save_flight_log()
 
@@ -430,6 +455,9 @@ func _make_world() -> void:
 	elif land == 3:
 		world_terrain = SkyTestScript.new()
 		world_terrain.name = "SkyTest"
+	elif land == 4:
+		world_terrain = TrackLandScript.new()
+		world_terrain.name = "Track1"
 	else:
 		world_terrain = WorldTerrainScript.new()
 		world_terrain.name = "WorldTerrain"
@@ -570,7 +598,7 @@ func _build_ui() -> void:
 	left.add_child(fly_box)
 	var restart_btn := Button.new()
 	restart_btn.text = "Restart flight (Backspace)"
-	restart_btn.pressed.connect(func(): flight.restart())
+	restart_btn.pressed.connect(restart_run)
 	left.add_child(restart_btn)
 	var log_btn := Button.new()
 	log_btn.text = "Save last 20 s of flight (P)"

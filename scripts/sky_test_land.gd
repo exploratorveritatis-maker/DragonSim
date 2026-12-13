@@ -253,11 +253,21 @@ func height_m_at(pos_m: Vector3) -> float:
 	return height_ft_at(pos_m / FT) * FT
 
 
+## Which way the ground faces here. (Measured each way on the side that
+## carries on from the point itself, so at the edge of a cliff top the ground
+## still faces up - not toward the drop, which would read as a wall in front
+## of him and stop him at the edge.)
 func normal_at(pos_ft: Vector3) -> Vector3:
 	var s := 3.0
-	var hx := height_ft_at(pos_ft + Vector3(s, 0, 0)) - height_ft_at(pos_ft - Vector3(s, 0, 0))
-	var hz := height_ft_at(pos_ft + Vector3(0, 0, s)) - height_ft_at(pos_ft - Vector3(0, 0, s))
-	return Vector3(-hx / (2.0 * s), 1.0, -hz / (2.0 * s)).normalized()
+	var h := height_ft_at(pos_ft)
+	var gx := _gentler(height_ft_at(pos_ft + Vector3(s, 0, 0)) - h, h - height_ft_at(pos_ft - Vector3(s, 0, 0)))
+	var gz := _gentler(height_ft_at(pos_ft + Vector3(0, 0, s)) - h, h - height_ft_at(pos_ft - Vector3(0, 0, s)))
+	return Vector3(-gx / s, 1.0, -gz / s).normalized()
+
+
+## Of the rise ahead and the rise behind, the gentler one.
+func _gentler(a: float, b: float) -> float:
+	return a if absf(a) < absf(b) else b
 
 
 func distance_ft(pos_ft: Vector3) -> float:

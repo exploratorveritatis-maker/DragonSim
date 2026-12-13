@@ -10,7 +10,9 @@ extends Node3D
 ##                Height Ft straight up in Lift Seconds (your speed and
 ##                heading are kept).
 ##
-## Where they go comes from the land's "pads" list (see sky_test_land.gd).
+## Where they go comes from the land's "pads" list (see sky_test_land.gd and
+## track_land.gd). A gate can be turned with "yaw_deg" (degrees, turning
+## right from facing ahead), so it faces along a course that bends.
 ## Each fires once as you pass it, and can fire again after Rearm Seconds.
 ##
 ## Set land and flight (the scene does).
@@ -56,6 +58,7 @@ func _ready() -> void:
 	for pad in land.pads:
 		var holder := Node3D.new()
 		holder.position = Vector3(pad.at) * FT
+		holder.rotation.y = deg_to_rad(float(pad.get("yaw_deg", 0.0)))
 		land.add_child(holder)   # (in the land's own frame: x right, z ahead)
 		if pad.kind == "boost":
 			# The panel, facing along the wind (ahead), and a frame round it.
@@ -122,16 +125,20 @@ func _process(delta: float) -> void:
 		var pad: Dictionary = land.pads[i]
 		var at: Vector3 = pad.at
 		if pad.kind == "boost":
-			# Through the panel: crossed its plane (across "ahead") this
-			# frame, inside its rectangle.
-			var a := from.z - at.z
-			var b := now.z - at.z
+			# Through the panel: crossed its plane this frame, inside its
+			# rectangle. (Worked out in the gate's own frame, turned by its
+			# yaw: z = the way it faces.)
+			var turn := Basis(Vector3.UP, -deg_to_rad(float(pad.get("yaw_deg", 0.0))))
+			var f0 := turn * (from - at)
+			var f1 := turn * (now - at)
+			var a := f0.z
+			var b := f1.z
 			if (a < 0.0) == (b < 0.0) or absf(b - a) < 0.0001:
 				continue
 			var t := a / (a - b)
-			var hit := from.lerp(now, t)
+			var hit := f0.lerp(f1, t)
 			var size: Vector2 = pad.size
-			if absf(hit.x - at.x) <= size.x * 0.5 and absf(hit.y - at.y) <= size.y * 0.5:
+			if absf(hit.x) <= size.x * 0.5 and absf(hit.y) <= size.y * 0.5:
 				flight.boost_speed(boost_mph)
 				boosts_fired += 1
 				_cool[i] = rearm_seconds

@@ -479,6 +479,10 @@ var corkscrew_keep_going := false
 ## limp (ragdoll), and has to be got back up (press, once he's lying still).
 ## A smaller step down off a ledge he just steps down.
 @export_range(0.5, 20.0, 0.25) var ground_snap_ft: float = 4.0
+## Ledges launch him: running off a real cliff, he spreads his wings and flies
+## off it with his running speed, instead of falling limp. (A race track's
+## start turns this on, so you can run off the start cliff and dive.)
+@export var ledges_launch_him: bool = false
 ## His body lies along the slope he stands on, the way an animal's does:
 ## the line from his hind feet up to his hands (he walks on his wing-hands)
 ## tips him nose-up going uphill and nose-down going downhill, and the ground
@@ -622,6 +626,10 @@ var corkscrew_keep_going := false
 ## ground under him, and speed in mph.
 @export_range(10.0, 3000.0, 10.0) var start_height_ft: float = 1500.0
 @export_range(0.0, 200.0, 1.0) var start_speed_mph: float = 50.0
+## Start standing: he starts (and restarts) on his feet on the ground at the
+## start, standing still, instead of in the air. (A race track's start turns
+## this on.)
+@export var start_on_ground: bool = false
 
 # =============================================================================
 # STATE
@@ -855,6 +863,31 @@ func restart() -> void:
 	total_roll_turn = 0.0
 	velocity = _fwd_flat * start_speed_mph * MPH
 	hang_pose = 0.0
+	if start_on_ground:
+		# Standing still on the ground at the start, facing ahead.
+		position_ft.y = _ground_ft(position_ft) + hips_above_ground_ft
+		ground_here_ft = _ground_ft(position_ft)
+		velocity = Vector3.ZERO
+		on_ground = true
+		_air_time = 0.0
+		_ground_face = 0.0
+		_takeoff_ready = false   # (let go of the sticks before taking off)
+	_place()
+
+
+## Puts him in the air at a point (feet), flying the given way at a speed
+## (mph), wings level. (The race uses it to put him back at his last
+## checkpoint after a crash.)
+func fly_from(at_ft: Vector3, direction: Vector3, mph: float) -> void:
+	restart()
+	on_ground = false
+	_air_time = 1.0
+	_since_launch = 99.0
+	position_ft = at_ft
+	var flat := Vector3(direction.x, 0.0, direction.z)
+	if flat.length() > 0.01:
+		attitude = Basis(Vector3.UP, _fwd_flat.signed_angle_to(flat.normalized(), Vector3.UP))
+	velocity = (attitude * _fwd_flat) * mph * MPH
 	_place()
 
 
@@ -1625,10 +1658,17 @@ func _move(f: Frame) -> bool:
 		var drop := ground_before - ground_here_ft
 		var cliff := drop > moved * tan(deg_to_rad(steepest_run_slope_deg)) + 0.05
 		if cliff and position_ft.y - floor_y >= ground_snap_ft:
+			if ledges_launch_him:
+				# (Off the edge and flying: his wings take over.)
+				_since_launch = 0.0
+				on_ground = false
+				_air_time = 0.0
+				return true
 			fall_cause = "ran off a ledge"
 			_fall()
 			return false
-		on_ground = true
+		else:
+			on_ground = true
 	# Landing: how hard he came down (only a real arrival counts: skipping
 	# along a slope for a moment doesn't overwrite how hard he actually hit).
 	touchdown_age += delta
@@ -2341,9 +2381,17 @@ func _place() -> void:
 	var lowest := 1e9
 	var sk_t: Transform3D = rig.skeleton.global_transform
 	var ground_mid := _ground_ft(position_ft)
+	var steep := tan(deg_to_rad(steepest_run_slope_deg))
 	for b in rig.group_bones.get("legs", []):
 		var p_ft: Vector3 = (sk_t * rig.skeleton.get_bone_global_pose(b).origin) / FT
-		lowest = minf(lowest, p_ft.y - foot_sole_ft - (_ground_ft(p_ft) - ground_mid))
+		# (A real slope only: the ground under a foot counts as higher or
+		# lower than under his body by no more than the steepest slope he
+		# can stand on - so a foot still on a cliff top as his body goes
+		# over the edge doesn't read as a 600 ft slope.)
+		var across := Vector2(p_ft.x - position_ft.x, p_ft.z - position_ft.z).length()
+		var most := across * steep + ground_snap_ft
+		var rise := clampf(_ground_ft(p_ft) - ground_mid, -most, most)
+		lowest = minf(lowest, p_ft.y - foot_sole_ft - rise)
 	if lowest >= 1e8:
 		return
 	hips_above_ground_ft = position_ft.y - lowest
