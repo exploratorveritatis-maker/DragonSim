@@ -24,6 +24,8 @@ const TouchControlsScript := preload("res://scripts/touch_controls.gd")
 const TargetingScript := preload("res://scripts/targeting.gd")
 const WorldTerrainScript := preload("res://scripts/world_terrain.gd")
 const DensityLegScript := preload("res://scripts/density_leg.gd")
+const SkyTestScript := preload("res://scripts/sky_test_land.gd")
+const AirSolverScript := preload("res://scripts/air_solver.gd")
 const AttitudeIndicatorScript := preload("res://scripts/attitude_indicator.gd")
 const WindFieldScript := preload("res://scripts/wind_field.gd")
 const WindStreaksScript := preload("res://scripts/wind_streaks.gd")
@@ -47,12 +49,18 @@ var air_sight          # the glows showing useful currents far around (air_sight
 var gust_orbs          # orbs of light tumbling at the fronts of gusts (gust_orbs.gd)
 var air_dust           # green and red dust in the good and bad air (air_dust.gd)
 var wing_trail         # the wide ribbon he leaves behind him (wing_trail.gd)
+var air_solver         # the solved air round the rock (air_solver.gd; the sky test)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
 var pen               # the controls state the sticks write into (pen_controls.gd)
 ## Which land to fly over: the original test hills, the plateau trial
 ## (the cracked plateau, canyon, valley and lake - see trial_land.gd), or the
 ## canyon leg built from a density field (see density_leg.gd).
-@export_enum("Test hills", "Plateau trial", "Canyon leg (density field)") var land: int = 0
+@export_enum("Test hills", "Plateau trial", "Canyon leg (density field)", "Sky test (solved air)") var land: int = 0
+## Sky test: how high he starts (feet).
+@export_range(20.0, 2000.0, 10.0) var sky_test_start_height_ft: float = 250.0
+## Sky test: the plain wind's speed (mph). The rock's boosts scale with it:
+## a squeeze that adds 10% adds 3 mph to a 30 mph wind (before Boost Gain).
+@export_range(0.0, 80.0, 1.0) var sky_test_wind_mph: float = 30.0
 ## On the plateau trial, how high above the rim he starts (feet). He starts
 ## at the head of the main crack, facing down the canyon.
 @export_range(10.0, 3000.0, 10.0) var trial_start_height_ft: float = 120.0
@@ -93,8 +101,9 @@ func _ready() -> void:
 	# Terrain3D keeps its physics collision switched on around the dragon.
 	if world_terrain.has_terrain() and world_terrain.terrain != null:
 		world_terrain.terrain.collision_target = rig
-	# The canyon leg runs the way he starts out facing.
-	if land == 2:
+	# The canyon leg (and the sky test's course) runs the way he starts out
+	# facing.
+	if land == 2 or land == 3:
 		world_terrain.face(rig.get_forward_world())
 	breath = DragonBreath.new()
 	breath.name = "DragonBreath"
@@ -112,6 +121,8 @@ func _ready() -> void:
 	flight.terrain = world_terrain
 	if land == 1 or land == 2:
 		flight.start_height_ft = trial_start_height_ft
+	elif land == 3:
+		flight.start_height_ft = sky_test_start_height_ft
 	add_child(flight)
 	# The wind, the streaks that show its rising and sinking currents close
 	# by, the air sight's glows that show the useful currents far around, and
@@ -123,9 +134,22 @@ func _ready() -> void:
 	add_child(wind)
 	# On the canyon leg, the main wind blows at his back, up the canyon. (A
 	# wind blowing FROM compass angle a moves toward (sin a, -cos a).)
-	if land == 2:
+	if land == 2 or land == 3:
 		var fw: Vector3 = rig.get_forward_world()
 		wind.wind_from_deg = fposmod(rad_to_deg(atan2(fw.x, -fw.z)), 360.0)
+	if land == 3:
+		# The sky test: the air is solved from the rock, for one steady wind
+		# (no wandering), on the graphics card while the game starts.
+		wind.direction_wander_deg = 0.0
+		wind.strength_wander = 0.0
+		wind.wind_mph = sky_test_wind_mph
+		air_solver = AirSolverScript.new()
+		air_solver.name = "AirSolver"
+		air_solver.land = world_terrain
+		air_solver.wind_field = wind
+		add_child(air_solver)
+		air_solver.start()
+		wind.solved_air = air_solver
 	flight.wind_field = wind
 	wind.focus = rig   # reads the land around him ahead of time
 	wind.sun = sun_light   # thermals favour slopes facing the sun
@@ -169,7 +193,7 @@ func _ready() -> void:
 	wing_trail.name = "WingTrail"
 	wing_trail.flight = flight
 	add_child(wing_trail)
-	if show_air_dust and land == 1:
+	if show_air_dust and (land == 1 or land == 3):
 		air_dust = AirDustScript.new()
 		air_dust.name = "AirDust"
 		air_dust.wind_field = wind
@@ -317,6 +341,8 @@ func _update_hud() -> void:
 	# (Frames per second, and the air dust's share of each frame, to check
 	# how the phone keeps up.)
 	hud.text += "   %d fps" % Engine.get_frames_per_second()
+	if air_solver != null and not air_solver.done:
+		hud.text += "   SOLVING THE AIR %d%%" % int(air_solver.progress * 100.0)
 	if air_dust != null:
 		hud.text += " (dust %.1f ms)" % air_dust.spent_ms
 
@@ -394,6 +420,9 @@ func _make_world() -> void:
 	if land == 2:
 		world_terrain = DensityLegScript.new()
 		world_terrain.name = "CanyonLeg"
+	elif land == 3:
+		world_terrain = SkyTestScript.new()
+		world_terrain.name = "SkyTest"
 	else:
 		world_terrain = WorldTerrainScript.new()
 		world_terrain.name = "WorldTerrain"

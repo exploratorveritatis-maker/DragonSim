@@ -435,6 +435,10 @@ var _features := {}
 var _features_read := false
 
 var _wander := FastNoiseLite.new()
+## The solved air (air_solver.gd), if this land has one: once it's solved,
+## the steady wind is looked up from it instead of worked out by the land
+## rules below (gusts still go on top). Set by the scene.
+var solved_air = null
 var _gust_x := FastNoiseLite.new()
 var _gust_y := FastNoiseLite.new()
 var _gust_z := FastNoiseLite.new()
@@ -530,7 +534,10 @@ func wind_at(pos_ft: Vector3) -> Vector3:
 	var ground := _ground_ft(pos_ft)
 	var main := full * _height_factor(pos_ft.y - ground)
 	var rough := 0.0
-	if terrain_effects and terrain != null and terrain.has_terrain():
+	var from_solve = solved_air.sample(pos_ft) if solved_air != null else null
+	if from_solve != null:
+		main = from_solve
+	elif terrain_effects and terrain != null and terrain.has_terrain():
 		var shaped := _shape(pos_ft, ground, full, main)
 		main = Vector3(shaped.x, shaped.y, shaped.z)
 		rough = shaped.w
@@ -619,6 +626,11 @@ func steady_at(pos_ft: Vector3, ground_ft: float = NAN) -> Vector4:
 	var ground := _ground_ft(pos_ft) if is_nan(ground_ft) else ground_ft
 	var main := full * _height_factor(pos_ft.y - ground)
 	var plain := Vector2(main.x, main.z).length()
+	last_rough = 0.0
+	var from_solve = solved_air.sample(pos_ft) if solved_air != null else null
+	if from_solve != null:
+		var sv: Vector3 = from_solve
+		return Vector4(sv.x, sv.y, sv.z, plain)
 	if terrain_effects and terrain != null and terrain.has_terrain():
 		var shaped := _shape(pos_ft, ground, full, main)
 		return Vector4(shaped.x, shaped.y, shaped.z, plain)
