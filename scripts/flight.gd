@@ -644,6 +644,24 @@ var speed_change_mph_s := 0.0     # how fast he's speeding up (+) or slowing (-)
 ## from his wingbeats. Eased in and out (see Hover Blend Speed); the forces
 ## use _hang, which follows his speed at once.
 var hang_pose := 0.0
+## A lift arrow's lift still to come (feet), and how fast (feet per second).
+var _lift_left_ft := 0.0
+var _lift_rate_fps := 0.0
+
+
+## A boost gate: an instant push of this many mph, the way he's flying.
+func boost_speed(add_mph: float) -> void:
+	var dir := velocity.normalized() if velocity.length() > 1.0 else (attitude * _fwd_flat).normalized()
+	velocity += dir * add_mph * MPH
+
+
+## A lift arrow: carries him this many feet straight up over this many
+## seconds (his speed and heading are kept).
+func lift_up(height_ft: float, seconds: float) -> void:
+	_lift_left_ft = height_ft
+	_lift_rate_fps = height_ft / maxf(seconds, 0.05)
+
+
 ## The wind (wind_field.gd), if any. Set by the scene.
 var wind_field = null
 ## The wind where he is this frame (feet per second; zero on the ground).
@@ -1580,6 +1598,13 @@ func _move(f: Frame) -> bool:
 	# Back to his speed over the ground: the air he's in is moving.
 	velocity += wind_ft
 	position_ft += velocity * delta
+	# A lift arrow's lift (see lift_up): carried straight up, quickly, by a
+	# set height; his own climb or sink is held off until it's done.
+	if _lift_left_ft > 0.0:
+		var up := minf(_lift_left_ft, _lift_rate_fps * delta)
+		position_ft.y += up
+		_lift_left_ft -= up
+		velocity.y = maxf(velocity.y, 0.0)
 	# His body parts hitting things (see the "Hitting things" settings): each
 	# pushes back out, slows and twists him; hitting hard is a crash.
 	if not _hit_parts(f):

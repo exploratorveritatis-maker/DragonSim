@@ -42,6 +42,12 @@ var obstacles: Array = []
 ## Local space: x = right, y = up, z = ahead.
 var shapes: Array = []
 
+## The boost gates and lift arrows (see boost_pads.gd), local feet:
+##   {kind: "boost", at: middle of the gate, size: Vector2(width, height)}
+##     - a gate facing along the wind (fly through it heading ahead)
+##   {kind: "lift", at: the arrow's middle}
+var pads: Array = []
+
 var _fwd := Vector2(0.0, 1.0)     # his facing at the start (world x, z)
 var _right := Vector2(1.0, 0.0)
 
@@ -71,6 +77,22 @@ func _plan() -> void:
 		{"kind": "cone", "base": Vector3(560, 0, 5150), "height": 440.0, "r_bottom": 50.0, "r_top": 32.0},
 		{"kind": "cone", "base": Vector3(380, 0, 5320), "height": 360.0, "r_bottom": 40.0, "r_top": 28.0},
 		{"kind": "cone", "base": Vector3(600, 0, 5450), "height": 400.0, "r_bottom": 48.0, "r_top": 30.0},
+	]
+	pads = [
+		# Out of the lone spire's sheltered air: a lift.
+		{"kind": "lift", "at": Vector3(0, 200, 1300)},
+		# Through the spire pair's gap.
+		{"kind": "boost", "at": Vector3(0, 180, 1900), "size": Vector2(70, 160)},
+		# Through the ridge's notch ...
+		{"kind": "boost", "at": Vector3(-160, 140, 2900), "size": Vector2(130, 200)},
+		# ... or a lift to hop over it.
+		{"kind": "lift", "at": Vector3(300, 200, 2700)},
+		# Under the floating island.
+		{"kind": "boost", "at": Vector3(250, 280, 3800), "size": Vector2(260, 100)},
+		# Up the mountain's front.
+		{"kind": "lift", "at": Vector3(-450, 160, 3950)},
+		# Between two spires of the cluster.
+		{"kind": "boost", "at": Vector3(490, 150, 5075), "size": Vector2(60, 150)},
 	]
 
 

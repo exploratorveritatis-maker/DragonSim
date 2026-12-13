@@ -26,6 +26,7 @@ const WorldTerrainScript := preload("res://scripts/world_terrain.gd")
 const DensityLegScript := preload("res://scripts/density_leg.gd")
 const SkyTestScript := preload("res://scripts/sky_test_land.gd")
 const AirSolverScript := preload("res://scripts/air_solver.gd")
+const BoostPadsScript := preload("res://scripts/boost_pads.gd")
 const AttitudeIndicatorScript := preload("res://scripts/attitude_indicator.gd")
 const WindFieldScript := preload("res://scripts/wind_field.gd")
 const WindStreaksScript := preload("res://scripts/wind_streaks.gd")
@@ -50,6 +51,7 @@ var gust_orbs          # orbs of light tumbling at the fronts of gusts (gust_orb
 var air_dust           # green and red dust in the good and bad air (air_dust.gd)
 var wing_trail         # the wide ribbon he leaves behind him (wing_trail.gd)
 var air_solver         # the solved air round the rock (air_solver.gd; the sky test)
+var boost_pads         # boost gates and lift arrows (boost_pads.gd; the sky test)
 var attitude_readout   # the artificial-horizon dial (attitude_indicator.gd)
 var pen               # the controls state the sticks write into (pen_controls.gd)
 ## Which land to fly over: the original test hills, the plateau trial
@@ -150,6 +152,11 @@ func _ready() -> void:
 		add_child(air_solver)
 		air_solver.start()
 		wind.solved_air = air_solver
+		boost_pads = BoostPadsScript.new()
+		boost_pads.name = "BoostPads"
+		boost_pads.land = world_terrain
+		boost_pads.flight = flight
+		add_child(boost_pads)
 	flight.wind_field = wind
 	wind.focus = rig   # reads the land around him ahead of time
 	wind.sun = sun_light   # thermals favour slopes facing the sun
